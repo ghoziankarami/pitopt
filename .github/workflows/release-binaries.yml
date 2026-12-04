@@ -54,7 +54,12 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Create draft release with unsigned binaries
+      - name: Upload or create release with unsigned binaries
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes "Unsigned desktop builds (macOS arm64/x64 .dmg + .zip, Windows x64 Setup.exe + .zip). macOS: drag PitOpt to Applications, then right-click -> Open. Windows: More info -> Run anyway."
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes "Unsigned desktop builds (macOS arm64/x64 .dmg + .zip, Windows x64 Setup.exe + .zip). macOS: drag PitOpt to Applications, then right-click -> Open. Windows: More info -> Run anyway."
+          fi
