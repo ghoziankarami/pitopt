@@ -9,6 +9,7 @@ dist/
 
 # Client source data — confidential and large; never commit.
 projects/*/raw/
+projects/bma_mineral_sands/
 
 # Generated inputs: reblocked models, synthetic deposits.
 projects/*/data/
@@ -34,3 +35,4 @@ Thumbs.db
 *Zone.Identifier
 public-release/
 .tmp-tier-receipts/
+.tmp-build*/

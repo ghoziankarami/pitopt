@@ -14,6 +14,22 @@ not replace the licenses of dependencies, fonts or benchmark data.
   in that directory's README. https://minelib.org/v1/ . This dataset is a
   separate work; adapting or redistributing it requires its attribution and
   share-alike terms. It is not included in the Python wheel.
+- `scripts/fetch_tutorial_data.py` (downloads on demand into
+  `projects/tutorial_marvin/`, not committed to Git or bundled in the wheel):
+  fetches the MineLib `marvin` Cu-Au instance (`marvin.blocks`, 53,271 blocks),
+  CC BY-SA 3.0 Unported. Authors: Daniel Espinoza, Marcos Goycoolea, Eduardo
+  Moreno, and Alexandra N. Newman (2013), *"MineLib: A Library of Open Pit Mining
+  Problems"*, Annals of Operations Research 206(1), 91-114,
+  DOI 10.1007/s10479-012-1258-3. Source: https://minelib.org/v1/marvin.xhtml .
+- `scripts/fetch_openpit_gold.py` and `pitopt/io/datasets.py` (resolve on demand into
+  `projects/openpit_gold/data/` and `projects/openpit_nickel/data/`, not committed to Git
+  or bundled in the wheel):
+  fetches the synthetic **Gunung Kencana** Au-Ag open-pit dataset
+  (`04-emas-open-pit`: `block_model.csv`, 116,056 blocks, and
+  `surface_topo.dxf`) and the synthetic **Nickel Laterite** Ni-Co open-pit dataset
+  (`05-nikel-laterit-open-pit`: `block_model.csv`, and `surface_topo.dxf`),
+  Creative Commons Attribution 4.0 International (CC BY 4.0), credit **Orebit.id**.
+  Source: https://github.com/ghoziankarami/orebit-datasets .
 - Generated tin/porphyry fixtures were authored for PitOpt; they represent
   synthetic deposits, not customer resource models.
 

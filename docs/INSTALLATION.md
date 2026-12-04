@@ -1,6 +1,6 @@
 # Install PitOpt
 
-Try the [live workspace](https://pitopt.orebit.id/demo) first: it uses a synthetic case study and is read-only. To run PitOpt on your own computer with your own block models, follow the steps for your platform. Setup installs everything the first time you launch it.
+Try the [live workspace](https://pitopt.orebit.id/demo) first: it uses a synthetic case study and is read-only (see the [Demo vs Local feature matrix](FEATURE-MATRIX.md) for what runs in-browser vs locally). To run PitOpt on your own computer with your own block models — or follow the [step-by-step MineLib `marvin` real-data tutorial](TUTORIAL.md) — follow the steps for your platform. Setup installs everything the first time you launch it.
 
 **Requirements**
 
@@ -77,6 +77,8 @@ python -m pitopt run --config projects/example_tin/project.yaml
 ```
 
 Reports and surfaces are written to `outputs/`. To start the web app from an activated environment: `python -m pitopt ui --root . --port 8765`.
+
+For a complete walkthrough on real public mine data (MineLib `marvin` Cu-Au, 53,271 blocks), see [TUTORIAL.md](TUTORIAL.md). For the full comparison between the public web demo and a local install, see [FEATURE-MATRIX.md](FEATURE-MATRIX.md).
 
 ## Optional development tools
 

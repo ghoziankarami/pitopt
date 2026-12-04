@@ -4,7 +4,7 @@
 // (loading, no run yet, an error), parameter fields with their provenance, and the validation banner.
 import { notify as _n } from "../store.js";
 import { A } from "../actions.js";
-import { esc, fmt } from "../util.js";
+import { esc, fmt, isDemo, localOnly } from "../util.js";
 import { t } from "../i18n.js";
 import { pageHead } from "../views/common.js";
 import { S } from "../store.js";
@@ -23,10 +23,10 @@ export function gate(title, { needResult = false } = {}) {
   if (!s?.has_results) {
     return wrap(`<div class="card"><div class="empty" style="padding:48px"><div style="font-size:15px;font-weight:600;color:var(--text);margin-bottom:6px">Belum ada hasil PitOpt untuk skenario ini</div>
       <div style="margin-bottom:16px">Desain Detail memakai shell dari hasil optimasi. Jalankan optimasi dulu; setelah selesai, kembali ke sini.</div>
-      <button class="btn primary" data-act="runCurrent">Jalankan optimasi</button></div></div>`);
+      ${localOnly('<button class="btn primary" data-act="runCurrent">Jalankan optimasi</button>', "Menjalankan optimasi solver hanya tersedia di instalasi lokal.")}</div></div>`);
   }
   if (!s.blocks_ready) {
-    return wrap(`<div class="banners bad"><div class="bh"><span class="tagc blokir">BLOKIR</span><span>Hasil run tidak memuat tabel blok (<span class="num">_blocks.csv</span>), jadi shell tidak bisa dibaca. Jalankan ulang optimasi.</span><span class="grow"></span><button class="btn sm" data-act="runCurrent">Jalankan optimasi</button></div></div>`);
+    return wrap(`<div class="banners bad"><div class="bh"><span class="tagc blokir">BLOKIR</span><span>Hasil run tidak memuat tabel blok (<span class="num">_blocks.csv</span>), jadi shell tidak bisa dibaca. Jalankan ulang optimasi.</span><span class="grow"></span>${localOnly('<button class="btn sm" data-act="runCurrent">Jalankan optimasi</button>', "Menjalankan optimasi solver hanya tersedia di instalasi lokal.")}</div></div>`);
   }
   if (s.params_error) {
     return wrap(`<div class="banners bad"><div class="bh"><span class="tagc blokir">PARAMETER</span><span>${esc(s.params_error)}</span><span class="grow"></span>${Object.keys(D.draft).length ? `<button class="btn sm" data-act="dResetDraft">Batalkan perubahan</button>` : ""}</div></div>`);
@@ -151,8 +151,10 @@ A.dSlice = (el) => { const l = D.plan.levels, i = l.indexOf(D.plan.rl) + (+el.da
 A.dSliceRange = (el) => { const l = D.plan.levels; loadPlan(l[l.length - 1 - +el.value]); };
 
 // ── keeping edits: a changed parameter is saved as a new scenario, like every other PitOpt parameter change ──
-export const saveButton = () => `<button class="btn" data-act="dSaveAs">Simpan sebagai skenario…</button>`;
+export const saveButton = () => localOnly('<button class="btn" data-act="dSaveAs">Simpan sebagai skenario…</button>', "Menyimpan skenario baru ke disk hanya tersedia di instalasi lokal.");
+export const sessionOnlyBadge = () => (isDemo() ? '<span class="chip" title="Perubahan dan hasil generate di demo hanya disimpan di memori sesi ini, tidak ditulis ke berkas skenario.">Hanya di sesi ini — tidak disimpan</span>' : "");
 A.dSaveAs = () => {
+  if (isDemo()) return;
   const list = Object.entries(D.draft).map(([k, v]) => `<div class="row small"><span class="num grow">design.detail.${esc(k)}</span><span class="num">${esc(JSON.stringify(v))}</span></div>`).join("");
   modal("Simpan sebagai skenario baru", `<p class="small muted" style="margin:0">Parameter desain yang diubah tidak menimpa skenario asli. Beri nama skenario baru; skenario baru perlu dijalankan sekali (optimasi) sebelum desainnya bisa dibuat.</p>
     <div class="card" style="padding:10px 14px">${list}</div><div class="fld"><label>Nama skenario</label><input type="text" id="dsaveas" style="width:100%" placeholder="mis. Desain v2"></div><div id="dsaveerr" class="small bad"></div>`,

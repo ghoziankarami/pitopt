@@ -50,6 +50,8 @@ class SectorGeometry:
     berm_method: str
     ira_max_deg: float | None
     osa_max_deg: float | None
+    bench_berms: tuple[float, ...] = ()
+    bench_ira_limits: tuple[float, ...] = ()
 
     @property
     def face_run(self) -> float:
@@ -62,7 +64,14 @@ class SectorGeometry:
     def crest_offset(self, k: int) -> float:
         """Horizontal distance of the crest of the k-th bench from the
         anchor, k = 0 being the anchor bench itself:
-        k run + floor(k / N) berm."""
+        k run + sum of catch berms up to step k."""
+        if self.bench_berms:
+            berm_sum = sum(
+                self.bench_berms[j]
+                for j in range(1, min(k + 1, len(self.bench_berms)))
+                if j % self.berm_every_n == 0
+            )
+            return k * self.face_run + berm_sum
         return k * self.face_run + (k // self.berm_every_n) * self.berm_width
 
     def toe_offset(self, k: int) -> float:
@@ -209,6 +218,106 @@ def resolve_sectors(
             osa_max_deg=s.osa_max_deg if s.osa_max_deg is not None else limits.osa_max_deg,
         ))
     return sectors, notes
+
+
+def stratify_sectors_by_elevation(
+    sectors: list[SectorGeometry],
+    blocks: pd.DataFrame,
+    in_pit: np.ndarray,
+    anchor: str,
+    anchor_rl: float,
+    floor_rl: float,
+    n_benches: int,
+    design: DesignConfig,
+    overall_angle_deg: float,
+    domain_angles: dict,
+) -> tuple[list[SectorGeometry], list[str]]:
+    """Populate elevation-stratified per-bench berms and domain limits on each sector when `domain_angles` is active."""
+    if not domain_angles or "domain" not in blocks.columns or n_benches < 1:
+        return sectors, []
+
+    detail = design.detail
+    sub_pit = blocks.loc[in_pit] if in_pit.any() else blocks
+    cx, cy = float(sub_pit["x"].mean()), float(sub_pit["y"].mean())
+    bx = sub_pit["x"].to_numpy(float) - cx
+    by = sub_pit["y"].to_numpy(float) - cy
+    radii = np.hypot(bx, by)
+    bearings = np.degrees(np.arctan2(bx, by)) % 360.0
+    dz = sub_pit["dz"].to_numpy(float)
+    z_mid = sub_pit["z"].to_numpy(float)
+    z_bot = z_mid - 0.5 * dz
+    z_top = z_mid + 0.5 * dz
+    doms = sub_pit["domain"].astype(str).to_numpy()
+
+    def _dominant_angle(mask: np.ndarray) -> float:
+        idx = np.flatnonzero(mask)
+        if len(idx) > 4:
+            # Pit wall sits at the outer rim of the level footprint in this azimuth sector
+            r_cut = float(np.quantile(radii[idx], 0.6))
+            rim = idx[radii[idx] >= r_cut]
+            if len(rim):
+                idx = rim
+        dom = Counter(doms[idx]).most_common(1)[0][0]
+        return float(domain_angles.get(dom, overall_angle_deg))
+
+    # Map sector name back to explicit SectorConfig berm override if supplied
+    cfg_by_name = {s.name: s for s in (detail.sectors or []) if s.name}
+    out_sectors: list[SectorGeometry] = []
+    notes: list[str] = []
+
+    for s in sectors:
+        span = (s.azimuth_to - s.azimuth_from) % 360.0 or 360.0
+        in_az = ((bearings - s.azimuth_from) % 360.0) < span
+        scfg = cfg_by_name.get(s.name)
+        criterion = (scfg.berm if scfg and scfg.berm is not None else detail.berm)
+
+        band_limits: list[float] = []
+        for j in range(n_benches):
+            if anchor == "crest":
+                z1 = anchor_rl - j * s.bench_height
+                z0 = z1 - s.bench_height
+            else:
+                z0 = floor_rl + j * s.bench_height
+                z1 = z0 + s.bench_height
+            in_z = (z_bot < z1 - 1e-9) & (z_top > z0 + 1e-9)
+            in_band_az = in_z & in_az
+            if in_band_az.any():
+                band_limits.append(_dominant_angle(in_band_az))
+            elif in_z.any():
+                band_limits.append(_dominant_angle(in_z))
+            else:
+                band_limits.append(float(overall_angle_deg))
+
+        berms = [0.0]
+        ira_limits = [band_limits[0]]
+        for j in range(1, n_benches):
+            gov_ang = min(band_limits[j - 1], band_limits[j])
+            w_j, note = berm_width(criterion, s.bench_height, s.face_angle_deg, s.berm_every_n, gov_ang)
+            if note and note not in notes:
+                notes.append(f"{s.name}: {note}")
+            berms.append(float(w_j))
+            ira_limits.append(gov_ang)
+
+        active_berms = [berms[j] for j in range(1, n_benches) if j % s.berm_every_n == 0]
+        rep_berm = float(np.mean(active_berms)) if active_berms else s.berm_width
+
+        out_sectors.append(
+            SectorGeometry(
+                name=s.name,
+                azimuth_from=s.azimuth_from,
+                azimuth_to=s.azimuth_to,
+                bench_height=s.bench_height,
+                face_angle_deg=s.face_angle_deg,
+                berm_every_n=s.berm_every_n,
+                berm_width=rep_berm,
+                berm_method=s.berm_method,
+                ira_max_deg=s.ira_max_deg,
+                osa_max_deg=s.osa_max_deg,
+                bench_berms=tuple(berms),
+                bench_ira_limits=tuple(ira_limits),
+            )
+        )
+    return out_sectors, notes
 
 
 def angle_status(value_deg: float, limit_deg: float | None, warn_margin_deg: float) -> str:

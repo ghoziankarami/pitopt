@@ -204,3 +204,27 @@ def test_unestimated_action_invalid_value_is_rejected(tmp_path):
         )
 
 
+def test_drop_unestimated_flags_subsurface_voids_beneath_rock(tmp_path):
+    sub_path = tmp_path / 'subsurface_void.csv'
+    sub_path.write_text(
+        'X,Y,Z,AU_GPT\n'
+        '100,200,50,1.80\n'
+        '100,200,40,-999\n'
+        '110,200,50,0.90\n'
+    )
+    loaded_sub = load_block_model(BlockModelConfig(str(sub_path), grade_col='AU_GPT', unestimated_action='drop'))
+    assert loaded_sub.attrs['unestimated_dropped'] == 1
+    assert loaded_sub.attrs['unestimated_dropped_subsurface'] == 1
+
+    air_path = tmp_path / 'air_above.csv'
+    air_path.write_text(
+        'X,Y,Z,AU_GPT\n'
+        '100,200,60,-999\n'
+        '100,200,50,1.80\n'
+    )
+    loaded_air = load_block_model(BlockModelConfig(str(air_path), grade_col='AU_GPT', unestimated_action='drop'))
+    assert loaded_air.attrs['unestimated_dropped'] == 1
+    assert loaded_air.attrs['unestimated_dropped_subsurface'] == 0
+
+
+

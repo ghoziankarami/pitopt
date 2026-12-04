@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pitopt"
-version = "1.0.0"
+version = "1.1.0"
 description = "Open-pit ultimate pit optimisation (maximum closure) with nested RAF shells, pushbacks, scheduling, sensitivity and DXF/CSV/Excel/PDF output"
 requires-python = ">=3.10"
 license = "AGPL-3.0-only"
@@ -27,6 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = ["pywebview>=5.0"]
 mcp = ["mcp[cli]>=2.0"]
 test = ["pytest>=8", "pypdfium2>=4"]
 dev = ["pytest>=8", "pypdfium2>=4", "ruff>=0.5", "build"]
@@ -43,6 +44,10 @@ pitopt = ["ui/static/**/*"]          # the web UI ships with the package
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "browser: drives Chromium via Playwright (skips when no browser is installed)",
+    "slow: long engine runs or network fetches",
+]
 
 [tool.ruff]
 line-length = 140

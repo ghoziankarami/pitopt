@@ -3,7 +3,7 @@
 // 06 · Ekspor — what gets written, the DXF layer structure, and the provenance every file carries.
 import { A } from "../actions.js";
 import { t } from "../i18n.js";
-import { esc, fmt } from "../util.js";
+import { esc, fmt, isDemo, localOnly } from "../util.js";
 import { D, ensure, exportFiles } from "../design/core.js";
 import { gate, notice, page } from "../design/ui.js";
 
@@ -32,17 +32,19 @@ export function render() {
       ...(p.ref ? { ref: t(p.ref) } : {}),
     })),
   };
+  const demo = isDemo();
   return page("Ekspor desain", "Langkah 5 dari 5 · bench dan ramp sebagai DXF, sesi sebagai JSON dengan provenance. Setiap output membawa parameter, asumsi, versi engine, dan tanggal.", "", `
   ${notice()}
+  ${demo ? `<div class="banner warn" style="margin-bottom:16px"><span aria-hidden="true">🔒</span> <b>Pratinjau struktur layer DXF dan blok provenance aktif; penulisan berkas desain baru ke disk hanya tersedia di instalasi lokal.</b></div>` : ""}
   <div class="banners" style="margin-bottom:16px"><div class="bh"><span style="font-size:18px">⚠</span><b>Yang perlu diketahui sebelum file dipakai di CAD atau dikirim ke CP</b></div>
     <div class="brow"><span class="tagc peringatan">VALIDASI</span><span class="txt">${problems ? `Desain ini punya <b class="num">${problems}</b> hal yang perlu perhatian. Ekspor tetap boleh; status ini otomatis tertulis di blok provenance dan tidak bisa dihapus dari file.` : "Semua validasi lolos. Statusnya tetap tertulis di blok provenance."}</span><a data-go="d-validasi">Buka Validasi →</a></div>
     ${asum ? `<div class="brow"><span class="tagc asumsi">ASUMSI</span><span class="txt"><b class="num">${asum}</b> parameter belum berdokumen — ikut tercatat sebagai asumsi.</span><a data-go="d-sektor">Buka Crest &amp; Sektor →</a></div>` : ""}</div>
   <div class="dd-cols2">
     <div>
       <div class="card"><div class="cardhead"><h2>Output</h2><span class="lbl">centang yang akan ditulis ke folder hasil skenario</span></div>
-        <div class="table-wrap"><table class="t"><thead><tr><th class="l"></th><th class="l">Output</th><th class="l">Format</th></tr></thead><tbody>${OUTPUTS.map(([k, name, sub, fmtName]) => `<tr><td class="l"><input type="checkbox" aria-label="Pilih" data-act="dPick" data-k="${k}" ${picked.has(k) ? "checked" : ""} ${k === "json" ? "disabled" : ""}></td><td class="l"><b>${name}</b><div class="xs muted">${sub}</div></td><td class="l num small">${fmtName}</td></tr>`).join("")}</tbody></table></div>
+        <div class="table-wrap"><table class="t"><thead><tr><th class="l"></th><th class="l">Output</th><th class="l">Format</th></tr></thead><tbody>${OUTPUTS.map(([k, name, sub, fmtName]) => `<tr><td class="l"><input type="checkbox" aria-label="Pilih" data-act="dPick" data-k="${k}" ${picked.has(k) ? "checked" : ""} ${k === "json" || demo ? "disabled" : ""}></td><td class="l"><b>${name}</b><div class="xs muted">${sub}</div></td><td class="l num small">${fmtName}</td></tr>`).join("")}</tbody></table></div>
         <p class="xs muted" style="margin:8px 0">JSON selalu ditulis: ia membawa provenance dan status validasi.</p>
-        <div class="row" style="gap:10px;margin-top:6px;flex-wrap:wrap"><span class="num small muted grow">folder hasil skenario ${esc(D.state.meta.scenario)}</span><button class="btn primary" data-act="dExport">Ekspor terpilih (${picked.size} jenis)</button></div>
+        <div class="row" style="gap:10px;margin-top:6px;flex-wrap:wrap"><span class="num small muted grow">folder hasil skenario ${esc(D.state.meta.scenario)}</span>${localOnly(`<button class="btn primary" data-act="dExport">Ekspor terpilih (${picked.size} jenis)</button>`, "Menulis berkas DXF/CSV/XLSX/JSON baru ke folder output hanya tersedia di instalasi lokal.")}</div>
         ${D.exported ? `<div style="margin-top:14px"><div class="navh" style="padding:0 0 6px">FILE DITULIS</div>${D.exported.map((f) => `<div class="row small" style="padding:5px 0;border-top:1px solid var(--line2);flex-wrap:wrap"><span class="tagc ok">OK</span><span class="num grow" style="min-width:0;overflow-wrap:anywhere">${esc(f.name)}</span><span class="num muted">${fmt(f.bytes / 1024, 0)} KB</span><a data-act="dDownload" data-file="${esc(f.name)}">Unduh</a></div>`).join("")}</div>` : ""}
         </div>
       <div class="card"><div class="cardhead"><h2>Struktur layer DXF</h2><span class="lbl">terbuka terpisah di AutoCAD dan Surpac</span></div>
@@ -62,6 +64,6 @@ export function render() {
 }
 
 A.dPick = (el) => { if (el.checked) picked.add(el.dataset.k); else picked.delete(el.dataset.k); import("../store.js").then((m) => m.notify()); };
-A.dExport = () => exportFiles([...picked]);
+A.dExport = () => { if (isDemo()) return; exportFiles([...picked]); };
 A.dDownload = (el) => { location.href = `/api/download?project=${encodeURIComponent(D.key.split("/")[0])}&scenario=${encodeURIComponent(D.key.split("/")[1])}&file=${encodeURIComponent(el.dataset.file)}`; };
 export function mount() {}

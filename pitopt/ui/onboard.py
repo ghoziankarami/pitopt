@@ -153,6 +153,7 @@ def estimate_ram(rows: int, dx: float, dy: float, dz: float, slope_angle: float 
     """Instant pre-run solver RAM estimate from block count, block size, and slope angle."""
     from ..core.limits import SAFETY, available_memory_bytes, estimate_solver_bytes
     from ..core.precedence import auto_bench_levels, cone_offsets
+    from ..core.solver import DEFAULT_SOLVER_METHOD
 
     if rows <= 0:
         raise ValueError("Jumlah blok harus > 0")
@@ -164,7 +165,7 @@ def estimate_ram(rows: int, dx: float, dy: float, dz: float, slope_angle: float 
     levels = auto_bench_levels(float(slope_angle), min(float(dx), float(dy)), float(dz))
     template_arcs = len(cone_offsets(float(slope_angle), float(dx), float(dy), float(dz), levels))
     arcs_upper_bound = int(rows) * int(template_arcs)
-    need_bytes = estimate_solver_bytes(int(rows), arcs_upper_bound)
+    need_bytes = estimate_solver_bytes(int(rows), arcs_upper_bound, method=DEFAULT_SOLVER_METHOD)
     avail_bytes = available_memory_bytes()
     fits = True if avail_bytes is None else (need_bytes <= SAFETY * avail_bytes)
     ratio = (need_bytes / avail_bytes) if (avail_bytes and avail_bytes > 0) else None
@@ -250,6 +251,7 @@ def reblock_file(folder: Path, spec: dict) -> dict:
         size_x=size_cols[0], size_y=size_cols[1], size_z=size_cols[2],
         parent=tuple(float(v) for v in parent) if parent and not all(size_cols) else None,
         grades=grades, categories=categories, density=density, target=target, normalise=normalise,
+        unestimated_action=str(spec.get("unestimated_action") or "reject"),
     )
     blocks, summary = reblock(rspec)
     name = f"{source.stem}_reblocked"
@@ -340,6 +342,8 @@ def build_project(spec: dict) -> tuple[str, dict]:
         schedule["ore_capacity"] = float(spec["capacity"])
     else:
         schedule["periods"] = int(spec["periods"])
+    if spec.get("total_capacity"):
+        schedule["total_capacity"] = float(spec["total_capacity"])
 
     cfg: dict = {
         "project": {"name": slug, "title": title or slug, "scenario": "Dasar", "order": 50},
@@ -361,6 +365,8 @@ def build_project(spec: dict) -> tuple[str, dict]:
     bench = float(spec.get("bench_height") or (block.get("dz") or 0) or 0)
     if bench > 0:
         cfg["design"] = {"bench_height": bench, "bench_face_angle_deg": float(spec.get("bench_face_angle", 65))}
+        if spec.get("ramp_truck_width"):
+            cfg["design"]["detail"] = {"ramp": {"truck_width_m": float(spec["ramp_truck_width"])}}
 
     labels = {"slope_angle": "slope.overall_angle_deg", "capacity": "schedule.ore_capacity", "periods": "schedule.periods", "discount_rate": "schedule.discount_rate",
               "bench_height": "design.bench_height", "bench_face_angle": "design.bench_face_angle_deg",

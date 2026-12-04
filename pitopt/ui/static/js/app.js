@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 import { S, subscribe, loadProjects, select, notify, setTheme, scenarioMeta } from "./store.js";
-import { esc, fmt, fmtInt, api, qs, toast, tr, $ } from "./util.js";
+import { esc, fmt, fmtInt, api, qs, toast, tr, $, isDemo, localOnly } from "./util.js";
 import { A } from "./actions.js";
 import { lang, setLang, loadDictionary, tx, t, locale, seen, missing } from "./i18n.js";
+import "./commands.js";
+import "./chat-panel.js";
+import "./tutorial-guide.js";
 import "./manage.js";
 import { modal, closeModal } from "./modal.js";
+import * as workspace from "./views/workspace.js";
 import * as summary from "./views/summary.js";
 import * as pitbypit from "./views/pitbypit.js";
 import * as plan from "./views/plan.js";
@@ -25,7 +29,7 @@ import * as dEkspor from "./views/design_ekspor.js";
 import { D } from "./design/core.js";
 
 const VIEWS = {
-  ringkasan: summary, "pit-by-pit": pitbypit, "pit-final": pitbypit, pushback: plan, rencana: plan, desain: plan,
+  workspace, ringkasan: summary, "pit-by-pit": pitbypit, "pit-final": pitbypit, pushback: plan, rencana: plan, desain: plan,
   "d-sumber": dSumber, "d-sektor": dSektor, "d-ramp": dRamp, "d-generate": dGenerate, "d-validasi": dValidasi,
   "d-penampang": dPenampang, "d-ekspor": dEkspor,
   quick: upload, unggah: upload, blok: blocks, sensitivitas: misc, "3d": view3d, parameter: params, data: misc, qa: misc, jalankan: misc, bandingkan: misc, ekspor: misc,
@@ -38,15 +42,17 @@ A.go = (el) => { location.hash = `#/${el.dataset.go}`; };
 function renderDemoBanner() {
   const banner = $("#demo-banner");
   if (!banner || !document.body.classList.contains("demo")) return;
-  banner.innerHTML = `<span>${t("PitOpt Web Workspace (Dataset Studi Kasus) — Gunakan aplikasi desktop lokal untuk memproses block model & DXF Anda sendiri.")}</span><a href="/">${t("Beranda PitOpt →")}</a><a href="#/unggah">${t("Jalankan dengan data Anda →")}</a><a href="${esc(S.demoRepoUrl)}" target="_blank" rel="noopener noreferrer">★ ${t("Star di GitHub")}</a>`;
+  banner.innerHTML = `<span>${t("PitOpt Web Workspace (Dataset Studi Kasus) — Gunakan aplikasi desktop lokal untuk memproses block model & DXF Anda sendiri.")}</span><a href="/">${t("Beranda PitOpt →")}</a><a href="#/unggah">${t("Jalankan dengan data Anda →")}</a><a href="${esc(S.demoRepoUrl)}/blob/main/docs/FEATURE-MATRIX.md">${t("Demo vs Lokal")}</a><a href="${esc(S.demoRepoUrl)}" target="_blank" rel="noopener noreferrer">★ ${t("Star di GitHub")}</a>`;
 }
-A.lang = (el) => { setLang(el.dataset.v); renderDemoBanner(); closeModal(); notify(); };
+A.lang = (el) => { setLang(el.dataset.v); renderDemoBanner(); closeModal(); notify(); window.PitOptChat?.refreshI18n(); window.PitOptTutorial?.refreshI18n(); };
 A.theme = () => setTheme(S.theme === "dark" ? "light" : "dark");
+A.aiChat = (el) => window.PitOptChat?.toggle(el);
+A.tutorial = () => (window.PitOptTutorial?.isOpen() ? window.PitOptTutorial.stop() : window.PitOptTutorial?.start(0));
 A.showLog = async () => {
   const { log } = await api(`/api/runlog?${qs({ project: S.project, scenario: S.scenario })}`);
   modal("Log run", `<pre class="log">${esc(log.join("\n") || t("Belum ada log untuk skenario ini."))}</pre>`);
 };
-A.package = () => { location.href = `/api/package?${qs({ project: S.project, scenario: S.scenario })}`; };
+A.package = () => { if (isDemo()) return; location.href = `/api/package?${qs({ project: S.project, scenario: S.scenario })}`; };
 A.download = (el) => { location.href = `/api/download?${qs({ project: S.project, scenario: S.scenario, file: el.dataset.file })}`; };
 
 function route() {
@@ -60,6 +66,7 @@ const NAV = [
 ];
 
 function pillFor(id, r) {
+  if (S.loading) return id === "unggah" ? "" : `<span class="pill mute" title="Memuat…">…</span>`;
   if (!r) return `<span class="pill mute">belum</span>`;
   if (id === "data") return `<span class="pill ok">OK</span>`;
   if (id === "qa") {
@@ -99,22 +106,31 @@ function shell() {
   const inDesign = S.view.startsWith("d-");
   const inResult = ["ringkasan", "pit-by-pit", "pit-final", "pushback", "rencana", "desain", "blok", "sensitivitas"].includes(S.view);
   const compareCount = project ? project.scenarios.filter((s) => s.has_results).length : 0;
+  const userProjs = S.projects.filter((p) => p.kind === "user");
+  const sampleProjs = S.projects.filter((p) => p.kind !== "user");
+  const projOpt = (p) => `<option value="${esc(p.id)}" ${p.id === S.project ? "selected" : ""}>${esc(p.title)}</option>`;
+  const projOptions = (!S.demoMode && userProjs.length && sampleProjs.length)
+    ? `<optgroup label="Proyek Saya">${userProjs.map(projOpt).join("")}</optgroup><optgroup label="Dataset Sampel">${sampleProjs.map(projOpt).join("")}</optgroup>`
+    : S.projects.map(projOpt).join("");
   return `
 <header class="top">
   <div class="brand"><a class="brand-link" href="/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 5H20L16.5 10H13L10.5 15H7L5.5 19H2Z" fill="#C9A97A" stroke="#8A6A3B" stroke-width="1.2" stroke-linejoin="round"/></svg>PitOpt</a><span class="tag num">v${esc(S.appVersion)}</span></div>
   <div class="vsep"></div>
-  <div class="field"><label for="proyek">Proyek</label><select id="proyek" data-on="project">${S.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === S.project ? "selected" : ""}>${esc(p.title)}</option>`).join("")}</select></div>
+  <div class="field"><label for="proyek">Proyek</label><select id="proyek" data-on="project">${projOptions}</select></div>
   <div class="field"><label for="skenario">Skenario</label><select id="skenario" data-on="scenario">${(project?.scenarios || []).map((s) => `<option value="${esc(s.id)}" ${s.id === S.scenario ? "selected" : ""}>${esc(s.label)}${s.has_results ? "" : " · belum dijalankan"}</option>`).join("")}</select></div>
   <div class="grow"></div>
   ${meta ? `<div class="runinfo num">Run <span>${esc(when)}</span> · ${meta.shells} shell · ${fmt(meta.duration_s, 0)} s<br><span class="${clean ? "good" : "bad"}">verifikasi ${v.walls}/${v.cone}/${v.schedule} pelanggaran</span></div>` : ""}
-  <button class="btn" data-act="manage" title="Proyek baru, ganti nama, hapus">Kelola</button>
+  ${localOnly('<button class="btn" data-act="manage" title="Proyek baru, ganti nama, hapus">Kelola</button>', "Hanya tersedia di instalasi lokal — tidak dapat membuat, mengganti nama, atau menghapus proyek di demo web.")}
+  <button class="btn" data-act="tutorial" title="Panduan Estimasi Cadangan" aria-label="Panduan Estimasi Cadangan">?</button>
   <div class="tabs lang" role="group" aria-label="Language"><button data-act="lang" data-v="id" class="${lang === "id" ? "on" : ""}" aria-pressed="${lang === "id"}" title="Bahasa Indonesia">ID</button><button data-act="lang" data-v="en" class="${lang === "en" ? "on" : ""}" aria-pressed="${lang === "en"}" title="English">EN</button></div>
   <button class="btn" data-act="theme" title="Mode gelap / terang" aria-label="Mode gelap / terang" aria-pressed="${S.theme === "dark"}">${S.theme === "dark" ? "☀" : "☾"}</button>
-  ${S.demoMode ? `<button class="btn primary" data-go="unggah">Pakai data Anda →</button>` : `<button class="btn primary" data-act="package" ${r ? "" : "disabled"}>Ekspor .zip</button>`}
+  <button class="btn pitopt-ai-header-btn" id="pitoptAiHeaderBtn" data-act="aiChat" title="Chat AI opsional" aria-label="Chat AI opsional" aria-expanded="false"><span class="pitopt-ai-dot" aria-hidden="true"></span>AI</button>
+  ${S.demoMode ? `<button class="btn primary" data-go="unggah">${t("Pakai data Anda →")}</button>` : `<button class="btn primary" data-act="package" ${r ? "" : "disabled"}>Ekspor .zip</button>`}
 </header>
 <div class="shell">
   <nav class="side ${RAIL.has(S.view) ? "rail" : ""}" aria-label="Alur kerja">
     <div class="navh">ALUR KERJA</div>
+    ${S.demoMode ? "" : nav("workspace", "WS", "Workspace Proyek")}
     ${NAV.map(([id, no, label]) => nav(id, no, label, pillFor(id, r))).join("")}
     <a href="#/ringkasan" class="nav parent ${inResult ? "active" : ""}" data-go="ringkasan"><span class="no num">05</span><span class="grow">Hasil</span></a>
     <div class="subnav">
@@ -147,17 +163,19 @@ function render() {
   mounted = S.view;
   if (view.mount && !S.loading) view.mount(mainEl, S.view);
   if (same) mainEl.scrollTop = scroll;
+  window.__pitoptSyncAiHeaderBtn?.();
+  if (window.PitOptChat?.isOpen?.()) window.PitOptChat.refreshI18n();
 }
 
 $app.addEventListener("click", (e) => {
   const go = e.target.closest("[data-go]");
   if (go && !e.target.closest("[data-act]")) { e.preventDefault(); location.hash = `#/${go.dataset.go}`; return; }
   const el = e.target.closest("[data-act]");
-  if (el && A[el.dataset.act]) A[el.dataset.act](el, e);
+  if (el && !el.disabled && !el.hasAttribute("disabled") && !el.dataset.demoLocked && A[el.dataset.act]) A[el.dataset.act](el, e);
 });
 document.addEventListener("click", (e) => {
   const el = e.target.closest("#modal [data-act]");
-  if (el && A[el.dataset.act]) A[el.dataset.act](el, e);
+  if (el && !el.disabled && !el.hasAttribute("disabled") && !el.dataset.demoLocked && A[el.dataset.act]) A[el.dataset.act](el, e);
 });
 $app.addEventListener("change", async (e) => {
   const on = e.target.dataset.on;
@@ -172,12 +190,15 @@ $app.addEventListener("input", (e) => { const on = e.target.dataset.input; if (o
 $app.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== " ") return;
   const el = e.target.closest("[role='button'][data-act], a[data-act]");
-  if (!el) return;
+  if (!el || el.disabled || el.hasAttribute("disabled") || el.dataset.demoLocked) return;
   e.preventDefault();
   if (A[el.dataset.act]) A[el.dataset.act](el, e);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.getElementById("modal")) closeModal();
+  if (e.key === "Escape" && document.getElementById("modal")) {
+    e.__pitoptModalClosed = true;
+    closeModal();
+  }
 });
 
 subscribe(render);
@@ -197,4 +218,6 @@ loadDictionary().then(async () => {
   const job = await api("/api/current-job").catch(() => null);
   if (job?.status === "running") { S.job = { ...job, sourceScenario: S.project === job.project ? S.scenario : job.scenario, selectionVersion: S.selectionVersion }; pollJob(); }
   route();
+  window.PitOptChat?.boot?.();
+  window.__pitoptAppReady = true;
 }).catch((e) => { $app.innerHTML = `<div class="loading">${esc(t("Gagal memuat proyek"))}: ${esc(e.message)}</div>`; });

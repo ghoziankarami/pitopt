@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 import { S, notify, isChanged, setDraft, scenarioMeta } from "../store.js";
 import { A } from "../actions.js";
-import { fmt, esc, api, toast, getPath, clone } from "../util.js";
+import { fmt, esc, api, toast, getPath, clone, isDemo, localOnly } from "../util.js";
 import { pageHead } from "./common.js";
 import { startRun } from "../run.js";
 import { modal, closeModal } from "../modal.js";
@@ -94,12 +94,14 @@ function field(path, label, unit, type, hint, opt, errs) {
   const pv = provOf(path);
   const err = errs.find((e) => e[0] === path);
   const tag = pv ? `<span class="tagc ${pv.source === "asumsi" ? "asumsi" : pv.source === "dokumen" ? "ok" : "info"}" title="${esc(pv.note || "")}${pv.ref ? " · " + esc(pv.ref) : ""}">${{ dokumen: "DOKUMEN", asumsi: "ASUMSI", input: "INPUT" }[pv.source] || "DEFAULT"}</span>` : "";
+  const demo = isDemo();
+  const dis = demo ? "disabled" : "";
   let input;
-  if (type === "bool") input = `<input type="checkbox" data-on="pset" data-path="${path}" data-t="bool" ${v ? "checked" : ""}>`;
-  else if (type === "sel") input = `<select data-on="pset" data-path="${path}" data-t="sel">${opt.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  if (type === "bool") input = `<input type="checkbox" data-on="pset" data-path="${path}" data-t="bool" ${v ? "checked" : ""} ${dis}>`;
+  else if (type === "sel") input = `<select data-on="pset" data-path="${path}" data-t="sel" ${dis}>${opt.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
   else {
     const shown = v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : v;
-    input = `<input type="text" data-on="pset" data-path="${path}" data-t="${type === "list" ? "list" : opt === "csv" ? "csv" : type === "string" ? "string" : type === "optnum" || opt === "optnum" ? "optnum" : "num"}" value="${esc(shown)}" ${type === "num" || type === "optnum" ? 'inputmode="decimal"' : ""}>`;
+    input = `<input type="text" data-on="pset" data-path="${path}" data-t="${type === "list" ? "list" : opt === "csv" ? "csv" : type === "string" ? "string" : type === "optnum" || opt === "optnum" ? "optnum" : "num"}" value="${esc(shown)}" ${type === "num" || type === "optnum" ? 'inputmode="decimal"' : ""} ${dis}>`;
   }
   return `<div class="fld ${pv?.source === "asumsi" ? "assume" : ""} ${changed ? "changed" : ""} ${err ? "err" : ""}"><label>${esc(label)} ${unit ? `<span class="muted xs">${esc(unit)}</span>` : ""} <span class="grow"></span>${tag}</label>${input}${err ? `<div class="hint bad">${esc(err[1])}</div>` : hint ? `<div class="hint">${esc(hint)}</div>` : ""}${pv?.note && !err ? `<div class="hint">${esc(pv.note)}${pv.ref ? ` · <span class="num">${esc(pv.ref)}</span>` : ""}</div>` : ""}</div>`;
 }
@@ -108,7 +110,8 @@ function flat(o, pre = "", out = {}) { for (const [k, v] of Object.entries(o || 
 function productsTable(errs) {
   const prods = S.cfg.resolved.economics.products || [];
   const der = ui.derived || S.cfg.derived || {};
-  const cell = (name, key, w = 84) => { const { path, value } = prodVal(name, key); return `<td><input type="text" style="width:${w}px;text-align:right" class="${path in S.draft ? "chg" : ""}" data-on="pset" data-path="${path}" data-t="num" value="${esc(value ?? "")}"></td>`; };
+  const demo = isDemo();
+  const cell = (name, key, w = 84) => { const { path, value } = prodVal(name, key); return `<td><input type="text" style="width:${w}px;text-align:right" class="${path in S.draft ? "chg" : ""}" data-on="pset" data-path="${path}" data-t="num" value="${esc(value ?? "")}" ${demo ? "disabled" : ""}></td>`; };
   return `<div style="overflow:auto"><table class="t"><thead><tr><th class="l">Produk</th><th>Harga</th><th class="l">Satuan</th><th>Recovery pabrik</th><th>Biaya proses USD/t</th><th>Biaya jual USD/m³</th><th>Margin/ t umpan</th></tr></thead><tbody>
     ${prods.map((p) => `<tr><td class="l"><b>${esc(p.name)}</b></td>${cell(p.name, "price")}<td class="l muted">USD/${esc(p.price_unit)}</td>${cell(p.name, "plant_recovery", 70)}${cell(p.name, "processing_cost_per_tonne")}${cell(p.name, "selling_cost_per_volume")}<td class="num ${(der.margins?.[p.name] ?? 0) < 0 ? "bad" : ""}">${der.margins?.[p.name] != null ? fmt(der.margins[p.name], 2) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
 }
@@ -121,9 +124,15 @@ export function render() {
   const asumsi = Object.values(S.cfg.provenance || {}).filter((p) => p.source === "asumsi").length;
   const body = SECTIONS.map(([title, fields], i) => `<div class="card" id="sec${i}" style="margin-bottom:16px"><div class="cardhead"><h2>${title}</h2></div>
     ${fields ? `<div class="pgrid">${fields.map((f) => field(...f.slice(0, 4), f[4], f[5], errs)).join("")}</div>` : productsTable(errs)}</div>`).join("");
+  const demo = isDemo();
   const d = ui.derived || S.cfg.derived || {};
-  const actions = `<button class="btn" data-act="pReset" ${n ? "" : "disabled"}>Kembalikan perubahan</button><button class="btn" data-act="pDup">Duplikat sebagai skenario baru</button><button class="btn" data-act="pSave" ${n && !errs.length ? "" : "disabled"}>Simpan skenario</button><button class="btn primary" data-act="pRun" ${errs.length ? "disabled" : ""}>Jalankan optimasi${n ? ` (${n} perubahan)` : ""}</button>`;
+  const resetBtn = `<button class="btn" data-act="pReset" ${n && !demo ? "" : "disabled"}>Kembalikan perubahan</button>`;
+  const dupBtn = localOnly(`<button class="btn" data-act="pDup">Duplikat sebagai skenario baru</button>`, "Membuat atau menyimpan skenario baru hanya tersedia di instalasi lokal.");
+  const saveBtn = localOnly(`<button class="btn" data-act="pSave" ${n && !errs.length ? "" : "disabled"}>Simpan skenario</button>`, "Menyimpan perubahan skenario ke YAML hanya tersedia di instalasi lokal.");
+  const runBtn = localOnly(`<button class="btn primary" data-act="pRun" ${errs.length ? "disabled" : ""}>Jalankan optimasi${n ? ` (${n} perubahan)` : ""}</button>`, "Menjalankan ulang solver optimasi hanya tersedia di instalasi lokal.");
+  const actions = demo ? `${dupBtn}${saveBtn}${runBtn}` : `${resetBtn}${dupBtn}${saveBtn}${runBtn}`;
   return `<div class="page">${pageHead("Parameter", `${esc(scenario?.label || S.scenario)} · <span class="muted">${asumsi} asumsi belum dikonfirmasi</span>`, actions)}
+  ${demo ? `<div class="banner warn" style="margin-bottom:16px"><span aria-hidden="true">🔒</span> <b>Mode demo bersifat baca-saja untuk parameter optimasi.</b> <span>Untuk mengubah angka ekonomi, geoteknik, atau jadwal lalu menjalankan ulang solver, instal PitOpt secara lokal.</span> <a data-go="unggah">Pakai data Anda →</a></div>` : ""}
   ${errs.length ? `<div class="banner bad" style="margin-bottom:16px"><b>${errs.length} masalah sebelum run:</b> ${errs.map((e) => esc(e[1])).join(" ")}</div>` : ""}
   <div class="split psplit"><div>${body}</div>
    <aside class="card" style="position:sticky;top:16px;align-self:start"><div class="cardhead"><h2>Turunan langsung</h2></div>
@@ -134,6 +143,7 @@ export function render() {
 
 let timer;
 async function derive() {
+  if (isDemo()) return;
   if (!isChanged()) { ui.derived = null; return notify(); }
   clearTimeout(timer);
   timer = setTimeout(async () => {
@@ -144,6 +154,7 @@ async function derive() {
 }
 
 A.pset = (el) => {
+  if (isDemo()) return;
   const path = el.dataset.path, t = el.dataset.t;
   let v;
   if (t === "string") v = el.value.trim() || null;
@@ -159,9 +170,9 @@ A.pset = (el) => {
   notify(); derive();
 };
 A.pReset = () => { S.draft = {}; ui.derived = null; notify(); };
-A.pRun = () => startRun(clone(S.draft), `${S.scenario} (ubahan)`);
-A.pSave = () => askSave(false);
-A.pDup = () => askSave(true);
+A.pRun = () => { if (isDemo()) return; startRun(clone(S.draft), `${S.scenario} (ubahan)`); };
+A.pSave = () => { if (isDemo()) return; askSave(false); };
+A.pDup = () => { if (isDemo()) return; askSave(true); };
 function askSave(dup) {
   modal("Simpan skenario", `<div class="fld"><label>Nama skenario baru</label><input type="text" id="sname" style="width:100%" value="${esc(S.scenario)} (baru)"></div><div id="serr" class="small bad"></div>`, `<button class="btn primary" data-act="doSave" data-dup="${dup ? 1 : ""}">Simpan</button>`);
 }

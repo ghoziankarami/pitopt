@@ -1,0 +1,140 @@
+# MineLib Marvin Cu-Au tutorial project.
+# Raw data is NOT bundled; fetch and convert it first:
+#   python scripts/fetch_tutorial_data.py
+#
+# Attribution: MineLib "marvin" instance (Espinoza, Goycoolea, Moreno & Newman, 2013),
+# CC BY-SA 3.0 Unported — https://minelib.org/v1/marvin.xhtml
+
+project:
+  order: 3
+  name: tutorial_marvin
+  title: "MineLib Marvin (Cu-Au)"
+  scenario: "Dasar · shells"
+
+block_model:
+  path: data/marvin_blocks.csv
+  x_col: X
+  y_col: Y
+  z_col: Z
+  density_col: DENSITY
+  volume_col: VOLUME
+  crs: "MineLib local grid (30x30x30 m)"
+  vertical_datum: "Local bench index * 30 m"
+  dx: 30.0
+  dy: 30.0
+  dz: 30.0
+
+economics:
+  grade_basis: mass_percent
+  mining_recovery: 1.0
+  dilution: 0.0
+  royalty_rate: 0.0
+  mining_cost_per_tonne: 0.90
+  processing_cost_per_tonne: 4.00
+  products:
+    - name: AU
+      grade_col: AU_PCT
+      price: 12.0
+      price_unit: g
+      plant_recovery: 0.60
+      selling_cost_per_tonne: 0.20
+    - name: CU
+      grade_col: CU_PCT
+      price: 2000.0
+      price_unit: t
+      plant_recovery: 0.88
+      selling_cost_per_tonne: 720.0
+
+slope:
+  overall_angle_deg: 45.0
+  max_bench_levels: 8
+
+design:
+  bench_height: 30.0
+  bench_face_angle_deg: 70.0
+  cell: 10.0
+  detail:
+    enabled: false
+    anchor: floor
+    berm:
+      method: slope
+    ramp:
+      pattern: spiral
+      truck_width_m: 6.5
+      lanes: 2
+      safety_berm_m: 2.25
+      grade_pct: 10.0
+    limits:
+      min_mining_width_m: 40.0
+    grade_classes:
+      grade_col: CU_PCT
+      breaks: [0.20, 0.40, 0.70]
+      names: [Waste, Rendah, Menengah, Tinggi]
+
+shells:
+  revenue_factors: [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1]
+
+final_pit:
+  criterion: average
+  tolerance: 0.01
+
+pushbacks:
+  method: shells
+  duration_years: auto
+  target_duration_years: 1.5
+  max_vertical_advance_m: 80.0
+  max_pushbacks: 6
+  min_width: 50.0
+  max_narrow: 0.30
+  bench_lag_m: 10.0
+
+schedule:
+  enabled: true
+  ore_capacity: 20000000.0
+  total_capacity: 60000000.0
+  basis: tonnes
+  discount_rate: 0.10
+
+sensitivity:
+  enabled: true
+
+output:
+  directory: ../../outputs/tutorial_marvin
+  write_dxf: true
+  dxf_cell: 15.0
+  write_plot: true
+
+provenance:
+  economics.mining_cost_per_tonne:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (mine cost = 0.9/t)"
+  economics.processing_cost_per_tonne:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (proc cost = 4.0/t)"
+  economics.products.AU.price:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (Price_AU = 12 $/g, Rec_AU = 0.60, Selling_AU = 0.2 $/g)"
+  economics.products.CU.price:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (Price_CU = 2000 $/t, Rec_CU = 0.88, Selling_CU = 720 $/t)"
+  slope.overall_angle_deg:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (45 deg over 8 bench levels)"
+  schedule.ore_capacity:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (C1 process capacity = 20 Mt/period)"
+  schedule.total_capacity:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (C0 mine capacity = 60 Mt/period)"
+  schedule.discount_rate:
+    source: dokumen
+    ref: "MineLib marvin.xhtml (discount rate = 0.10)"
+  design.bench_face_angle_deg:
+    source: asumsi
+    note: "MineLib publishes 45 deg overall slope only; 70 deg face angle is illustrative for bench geometry."
+  design.detail.ramp.truck_width_m:
+    source: asumsi
+    note: "Illustrative haul truck width for 06 Detailed Design screens; not published in MineLib."
+  design.detail.ramp.grade_pct:
+    source: asumsi
+    note: "Illustrative 10% ramp grade for 06 Detailed Design screens; not published in MineLib."

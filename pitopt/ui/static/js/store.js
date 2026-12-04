@@ -6,7 +6,7 @@ import { api, qs, clone } from "./util.js";
 
 export const S = {
   projects: [], project: null, scenario: null,
-  demoMode: false, demoRepoUrl: "https://github.com/ghoziankarami/pitopt", appVersion: "1.0.0",
+  demoMode: false, demoRepoUrl: "https://github.com/ghoziankarami/pitopt", appVersion: "1.1.0",
   results: null, freshness: null, selectionVersion: 0, raw: null, cfg: null, error: null, loading: false,
   view: "ringkasan", draft: {}, ve: +localStorage.getItem("pitopt-ve") || 5, theme: localStorage.getItem("pitopt-theme") || "light",
   job: null, compare: {}, pendingFinal: null,
@@ -27,7 +27,11 @@ export async function loadProjects() {
   if (!S.project && S.projects.length) {
     const saved = localStorage.getItem("pitopt-scenario-v2");
     const [p, s] = saved ? saved.split("/") : [];
-    const preferred = meta.demo && S.projects.find((x) => x.id === meta.default_project && x.scenarios.some((sc) => sc.has_results));
+    // demo: the showcase default wins; local/desktop: the user's last selection wins, the default only fills a first run
+    const savedProject = S.projects.find((x) => x.id === p);
+    const preferred = meta.demo
+      ? S.projects.find((x) => x.id === meta.default_project && x.scenarios.some((sc) => sc.has_results))
+      : !savedProject && S.projects.find((x) => x.id === meta.default_project);
     const proj = preferred || S.projects.find((x) => x.id === p) || S.projects.find((x) => x.scenarios.some((s2) => s2.has_results)) || S.projects[0];
     const sc = (!preferred && proj.scenarios.find((x) => x.id === s)) || proj.scenarios.find((x) => x.has_results) || proj.scenarios[0];
     await select(proj.id, sc.id);

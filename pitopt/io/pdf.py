@@ -155,6 +155,9 @@ def write_report(
     vertical_datum: str | None = None,
     provenance: dict | None = None,
     design_reconciliation: list[tuple[str, str]] | dict | None = None,
+    reserve_statement: pd.DataFrame | None = None,
+    resource_reconciliation: pd.DataFrame | None = None,
+    solver_label: str = "SciPy Dinic maximum closure",
 ) -> None:
     doc = SimpleDocTemplate(
         path,
@@ -171,7 +174,7 @@ def write_report(
     resolved_datum = vertical_datum or _lookup_param(parameters, "vertical datum", "vertical_datum")
 
     story.append(Paragraph(f"{escape(project_name)} — Ultimate Pit Optimisation", TITLE))
-    story.append(Paragraph(f"NetworkX preflow-push maximum closure · generated {date.today().isoformat()}", SUBTITLE))
+    story.append(Paragraph(f"{escape(solver_label)} · generated {date.today().isoformat()}", SUBTITLE))
     story.append(
         Paragraph(
             f"<b>Coordinate System (CRS):</b> {escape(resolved_crs or 'Local / unspecified')} &nbsp;&nbsp;|&nbsp;&nbsp; "
@@ -198,6 +201,24 @@ def write_report(
         story.append(Paragraph("Warnings", HEADING))
         for warning in warnings:
             story.append(Paragraph(f"• {escape(str(warning))}", WARN))
+
+    if reserve_statement is not None and not reserve_statement.empty:
+        story.append(PageBreak())
+        story.append(Paragraph("Mineral Reserve Statement (JORC / KCMI Basis)", HEADING))
+        story.append(
+            Paragraph(
+                "Proved reserves derive from Measured resources and Probable reserves from Indicated resources "
+                "(unless Measured is explicitly downgraded to Probable). Inferred material inside the pit is never "
+                "converted to reserve and is reported separately as In-Pit Inferred Waste.",
+                BODY,
+            )
+        )
+        story.append(Spacer(1, 4))
+        story.append(_table(reserve_statement))
+        if resource_reconciliation is not None and not resource_reconciliation.empty:
+            story.append(Spacer(1, 8))
+            story.append(Paragraph("Resource-to-Reserve Conversion Reconciliation", HEADING))
+            story.append(_table(resource_reconciliation))
 
     story.append(PageBreak())
 

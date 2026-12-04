@@ -6,7 +6,7 @@ import { esc, fmt } from "../util.js";
 import { t } from "../i18n.js";
 import { notify } from "../store.js";
 import { D, ensure, pill, running } from "../design/core.js";
-import { findingsBanner, gate, noDesign, notice, page, say } from "../design/ui.js";
+import { findingsBanner, gate, noDesign, notice, page, say, sessionOnlyBadge } from "../design/ui.js";
 import { paintPlan } from "../design/planview.js";
 import { draw } from "../design/three.js";
 
@@ -22,7 +22,7 @@ export function render() {
   const layer = (k, label) => `<label class="chk" style="display:flex;padding:3px 0"><input type="checkbox" data-act="dLayer" data-k="${k}" ${D.layers[k] ? "checked" : ""}> ${label}</label>`;
   const osa = doc?.sectors.find((x) => x.name === s?.name);
   return page("Generate & Tinjau", "Langkah 4 dari 5 · hitung bench dan ramp dari parameter, tinjau hasil per sektor.",
-    `${busy ? `<button class="btn danger" data-act="dCancel">Batalkan generate</button>` : `<button class="btn primary" data-act="dGenerate">${D.result ? "Generate ulang" : "Generate desain"}</button>`}`, `
+    `${sessionOnlyBadge()}${busy ? `<button class="btn danger" data-act="dCancel">Batalkan generate</button>` : `<button class="btn primary" data-act="dGenerate">${D.result ? "Generate ulang" : "Generate desain"}</button>`}`, `
   ${notice()}
   ${busy ? `<div class="banners" style="border-color:var(--accent-line);background:var(--accent-soft);margin-bottom:16px"><div class="bh" style="gap:14px"><span class="tagc info">SEDANG BERJALAN</span>
       <div class="pbar" style="width:220px"><i style="width:${pct}%"></i></div><span class="num">bench ${job.done || 0} / ${job.total ?? "…"} · ${pct} % · ${fmt(job.elapsed, 1)} s</span><span class="muted small">Bench yang selesai langsung tampil di viewer.</span></div></div>`

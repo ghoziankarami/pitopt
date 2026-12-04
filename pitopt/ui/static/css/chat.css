@@ -1,0 +1,657 @@
+/* Optional AI Chat Drawer (WP-31 / AI-01, off by default) */
+.pitopt-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.pitopt-ai-header-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  font-weight: 600;
+}
+
+.pitopt-ai-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  display: none;
+  flex: none;
+}
+
+.pitopt-ai-header-btn.is-active .pitopt-ai-dot {
+  display: inline-block;
+}
+
+.pitopt-ai-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pitopt-ai-badge.on {
+  border-color: var(--good-line);
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.pitopt-chat-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100vw);
+  max-width: 100vw;
+  z-index: 45;
+  background: var(--panel);
+  color: var(--text);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+
+.pitopt-chat-panel[hidden] {
+  display: none;
+}
+
+.pitopt-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel2);
+  flex: none;
+}
+
+.pitopt-chat-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pitopt-chat-head-acts {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pitopt-chat-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--input);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pitopt-chat-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pitopt-chat-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pitopt-chat-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.pitopt-chat-btn.primary:hover:not(:disabled) {
+  background: var(--accent-d);
+  border-color: var(--accent-d);
+}
+
+.pitopt-chat-close {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.pitopt-chat-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pitopt-chat-config {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--panel);
+}
+
+.pitopt-chat-config > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  min-height: 28px;
+}
+
+.pitopt-chat-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pitopt-chat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pitopt-chat-field label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.pitopt-chat-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  height: auto;
+  border-radius: 7px;
+  border: 1px solid var(--input);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.pitopt-chat-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pitopt-chat-check input {
+  margin-top: 2px;
+  flex: none;
+}
+
+.pitopt-chat-banner[hidden],
+.pitopt-chat-err[hidden],
+.pitopt-chat-hint[hidden],
+.pitopt-chat-btn[hidden] {
+  display: none;
+}
+
+.pitopt-chat-banner {
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+
+.pitopt-chat-banner.ok {
+  border-color: var(--good-line);
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.pitopt-chat-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.pitopt-chat-disclosure {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  background: var(--panel2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.pitopt-chat-disclosure strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.pitopt-chat-disclosure ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.pitopt-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+
+.pitopt-chat-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 4px 0;
+}
+
+.pitopt-chat-msg {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.pitopt-chat-msg[data-chat-role="user"] {
+  background: var(--panel2);
+}
+
+.pitopt-chat-msg[data-chat-role="tool-result"] {
+  border-left: 3px solid var(--good);
+}
+
+.pitopt-chat-msg[data-chat-role="model"] {
+  border-left: 3px solid var(--accent);
+}
+
+.pitopt-chat-msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.pitopt-chat-role-badge {
+  padding: 2px 7px;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 10.5px;
+}
+
+.pitopt-chat-msg[data-chat-role="tool-result"] .pitopt-chat-role-badge {
+  border-color: var(--good-line);
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.pitopt-chat-msg[data-chat-role="model"] .pitopt-chat-role-badge {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+  color: var(--accent-d);
+}
+
+.pitopt-chat-msg-body {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.pitopt-chat-msg-json {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--panel2);
+  font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  color: var(--text);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.pitopt-chat-foot {
+  flex: none;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: var(--panel2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pitopt-chat-compose {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.pitopt-chat-compose textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 120px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--input);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.pitopt-chat-presets,
+.pitopt-chat-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pitopt-chat-presets-lbl,
+.pitopt-chat-chips-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.pitopt-chat-preset-row,
+.pitopt-chat-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pitopt-chat-preset-btn,
+.pitopt-chat-chip {
+  min-height: 30px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pitopt-chat-chip {
+  border-radius: 9999px;
+  font-weight: 500;
+}
+
+.pitopt-chat-preset-btn:hover,
+.pitopt-chat-chip:hover {
+  border-color: var(--accent);
+}
+
+.pitopt-chat-preset-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-d);
+}
+
+.pitopt-chat-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.pitopt-chat-free-card {
+  border: 1px solid var(--accent-line, var(--line));
+  background: var(--accent-bg, var(--panel2));
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pitopt-chat-free-title {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.pitopt-chat-free-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.pitopt-chat-attach-btn {
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.pitopt-chat-attach-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pitopt-chat-attach-bar[hidden] {
+  display: none;
+}
+
+.pitopt-chat-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 11.5px;
+  color: var(--text);
+  max-width: 100%;
+}
+
+.pitopt-chat-attach-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 2px;
+}
+
+.pitopt-chat-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.pitopt-chat-msg-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pitopt-chat-msg-thumbs img {
+  max-width: 120px;
+  max-height: 90px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+
+.pitopt-chat-plot-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--panel2);
+}
+
+.pitopt-chat-plot-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+}
+
+.pitopt-chat-plot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pitopt-chat-plot-foot a {
+  text-decoration: none;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.pitopt-chat-md p {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pitopt-chat-md p:last-child {
+  margin-bottom: 0;
+}
+
+.pitopt-chat-md h4 {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pitopt-chat-md ul,
+.pitopt-chat-md ol {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pitopt-chat-md pre {
+  margin: 6px 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--panel2);
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.pitopt-chat-md code {
+  font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  background: var(--panel2);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.pitopt-chat-tbl-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 6px 0;
+}
+
+.pitopt-chat-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.pitopt-chat-tbl th,
+.pitopt-chat-tbl td {
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: left;
+}
+
+.pitopt-chat-tbl th {
+  background: var(--panel2);
+  font-weight: 700;
+}
+
+.pitopt-chat-json-details {
+  font-size: 11.5px;
+}
+
+.pitopt-chat-json-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+}
+
+.pitopt-chat-thinking {
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+  padding: 4px 2px;
+}
+
+@media (max-width: 600px) {
+  .pitopt-chat-panel {
+    width: 100vw;
+  }
+}

@@ -272,3 +272,32 @@ def test_inspect_geosuite_csv_extracts_crs_and_vertical_datum_from_comments(tmp_
     assert info["vertical_datum"] == "EGM2008"
 
 
+def test_build_project_persists_total_capacity_and_ramp_truck_width():
+    spec = _spec(total_capacity=2_500_000, ramp_truck_width=8.0)
+    spec["block_model"]["crs"] = "EPSG:32751"
+    spec["block_model"]["vertical_datum"] = "MSL"
+    spec["block_model"]["volume_col"] = "VOL"
+    spec["block_model"]["unestimated_action"] = "zero_waste"
+    _slug, cfg = onboard.build_project(spec)
+    assert cfg["block_model"]["crs"] == "EPSG:32751"
+    assert cfg["block_model"]["vertical_datum"] == "MSL"
+    assert cfg["block_model"]["volume_col"] == "VOL"
+    assert cfg["block_model"]["unestimated_action"] == "zero_waste"
+    assert cfg["schedule"]["total_capacity"] == 2_500_000.0
+    assert cfg["design"]["detail"]["ramp"]["truck_width_m"] == 8.0
+
+
+def test_orebit_datasets_manifest_and_sha256_verification(tmp_path):
+    from pitopt.io.datasets import OREBIT_DATASETS, list_orebit_datasets, sha256_file
+
+    assert "openpit_gold" in OREBIT_DATASETS
+    assert "openpit_nickel" in OREBIT_DATASETS
+    items = list_orebit_datasets(tmp_path)
+    assert {item["id"] for item in items} >= {"openpit_gold", "openpit_nickel"}
+    f = tmp_path / "sample.csv"
+    f.write_text("a,b\n1,2\n")
+    assert len(sha256_file(f)) == 64
+    assert sha256_file(f) != "0" * 64
+
+
+

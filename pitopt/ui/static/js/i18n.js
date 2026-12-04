@@ -14,9 +14,16 @@ export const locale = () => (lang === "en" ? "en-US" : "id-ID");
 export const seen = new Set();
 export const missing = new Set();
 let dict = {};
+let enValues = new Set();
 
 export async function loadDictionary() {
-  try { dict = await (await fetch("/static/i18n/en.json", { cache: "no-cache" })).json(); } catch { dict = {}; }
+  try {
+    dict = await (await fetch("/static/i18n/en.json", { cache: "no-cache" })).json();
+    enValues = new Set(Object.values(dict).map((v) => String(v).replace(/\s+/g, " ").replace(NUM, "{#}")));
+  } catch {
+    dict = {};
+    enValues = new Set();
+  }
 }
 export function setLang(l) {
   lang = l === "en" ? "en" : "id";
@@ -83,6 +90,7 @@ function translateCore(core, report, isHtml = false) {
       return isHtml ? encodeEnt(res) : res;
     }
   }
+  if (enValues.has(key) || enValues.has(dKey)) return core;
   if (report && /\s/.test(core)) missing.add(key);          // single tokens are names, units or identifiers
   return core;
 }
@@ -164,7 +172,7 @@ const patterns = [
   [/^Desain mengikuti shell hingga ([\d.,]+) % di seluruh tumpukan \(titik terlemah (.+)\)\.$/, (v, s) => `Design follows the shell to ${v}% across the entire stack (weakest point ${translateCore(s, false)}).`],
   [/^Pada (.+), luas desain hanya ([\d.,]+) % dari luas shell asli di elevasi itu — offset dari satu titik acuan (tidak cocok dengan|mungkin kurang dari) lebar sebenarnya shell di sana\.(.*)$/, (sc, v, verb, tail) => `At ${translateCore(sc, false)}, design area is only ${v}% of the original shell area at that elevation — offset from a single reference point ${verb === "tidak cocok dengan" ? "does not match" : "may be narrower than"} the shell's true width there.${tail ? " This shell shape does not narrow to a single cone; reconciliation below should not be trusted at face value." : ""}`],
   [/^(Sudut inter-ramp|Sudut overall \(dengan ramp\)) ([\d.,]+)° (melampaui batas|hampir di batas|di dalam batas) ([\d.,]+)°(?: \(margin ([+−-]?[\d.,]+)°\))?\.$/, (what, v, st, l, m) => `${what === "Sudut inter-ramp" ? "Inter-ramp angle" : "Overall angle (with ramp)"} of ${v}° ${st === "melampaui batas" ? `exceeds the ${l}° limit (margin: ${m}°)` : st === "hampir di batas" ? `is near the ${l}° limit (margin: ${m}°)` : `is within the ${l}° limit`}.`],
-  [/^(Sudut inter-ramp|Sudut overall \(dengan ramp\)) ([\d.,]+)°; belum ada batas\.$/, (what, v) => `${what === "Sudut inter-ramp" ? "Inter-ramp angle" : "Overall angle (with ramp)"} ${v}°; no limit set.`],
+  [/^(Sudut inter-ramp|Sudut overall \(dengan ramp\)) ([\d.,]+|–)°; belum ada batas\.$/, (what, v) => `${what === "Sudut inter-ramp" ? "Inter-ramp angle" : "Overall angle (with ramp)"} ${v}°; no limit set.`],
   [/^Dasar pit selebar ([+−-]?[\d.,]+) m; lebar kerja minimum ([+−-]?[\d.,]+) m\.$/, (v, l) => `Pit floor is ${v} m wide; minimum working width ${l} m.`],
   [/^bench (\d+) \((crest|toe), RL ([−-]?[\d.,]+)\)$/, (b, ct, rl) => `bench ${b} (${ct}, RL ${rl})`],
   [/^bench (\d+)\/(\d+)$/, (a, b) => `bench ${a}/${b}`],

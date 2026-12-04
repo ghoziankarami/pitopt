@@ -96,17 +96,26 @@ def worst_shell_fit(stack, shell_areas: dict[float, float], dz: float) -> ShellF
     return worst
 
 
-def level_footprint(blocks: pd.DataFrame, mask: np.ndarray, z: float) -> BaseGeometry:
-    """Outline of the masked blocks whose centre is at elevation z.
-
-    Boxes are built in one vectorised call and merged in one union, which
-    stays fast at the block counts a real model has."""
-    at_level = mask & np.isclose(blocks["z"].to_numpy(), z)
+def _boxes_union(blocks: pd.DataFrame, at_level: np.ndarray) -> BaseGeometry:
     if not at_level.any():
         return Polygon()
     x, y = blocks["x"].to_numpy()[at_level], blocks["y"].to_numpy()[at_level]
     hx, hy = blocks["dx"].to_numpy()[at_level] / 2.0, blocks["dy"].to_numpy()[at_level] / 2.0
     return shapely.union_all(shapely.box(x - hx, y - hy, x + hx, y + hy))
+
+
+def level_footprint(blocks: pd.DataFrame, mask: np.ndarray, z: float) -> BaseGeometry:
+    """Outline of the masked blocks whose centre is at elevation z.
+
+    Boxes are built in one vectorised call and merged in one union, which
+    stays fast at the block counts a real model has."""
+    return _boxes_union(blocks, mask & np.isclose(blocks["z"].to_numpy(), z))
+
+
+def band_footprint(blocks: pd.DataFrame, mask: np.ndarray, z_lo: float, z_hi: float) -> BaseGeometry:
+    """Outline of all masked blocks whose centre lies inside [z_lo, z_hi)."""
+    z = blocks["z"].to_numpy()
+    return _boxes_union(blocks, mask & (z >= z_lo - 1e-6) & (z < z_hi - 1e-6))
 
 
 def smooth_outline(outline: BaseGeometry, config: SmoothingConfig, block_diagonal_m: float) -> tuple[BaseGeometry, SmoothingRecord]:
@@ -164,8 +173,27 @@ def widen_to_min_width(outline: BaseGeometry, min_width: float) -> tuple[BaseGeo
     widened, changed = [], False
     for part in parts:
         width = working_width(part)
-        if 0.0 < width < min_width - 1e-6:
-            part = part.buffer((min_width - width) / 2.0, quad_segs=16)
+        if 0.0 < width < min_width:
+            radius = (min_width - width) / 2.0
+            # Round-buffer arcs and the maximum-inscribed-circle solver are both
+            # approximations. Solve against the same width oracle used by the
+            # validator; one analytic radius can otherwise miss the limit by a
+            # fraction of a millimetre (notably for triangular smoothed floors).
+            # Each shortfall step adds the whole width gap to the radius (about twice what an exact buffer
+            # would need) plus half the oracle tolerance: a half-gap step only closes ~70% of the gap per pass
+            # on a sharp triangle and could still be 1e-6 m short after 8 passes, and a gap below the
+            # inscribed-circle tolerance would otherwise stall. Worst overshoot is about 1-2 cm.
+            for _ in range(16):
+                candidate = part.buffer(radius, quad_segs=16)
+                measured = working_width(candidate)
+                if measured >= min_width:
+                    part = candidate
+                    break
+                radius += max(min_width - measured, 0.0) + 0.005
+            else:
+                raise RuntimeError(
+                    f"could not widen floor to the {min_width:g} m minimum; measured {measured:g} m"
+                )
             changed = True
         widened.append(part)
     return (shapely.union_all(widened) if changed else outline), changed

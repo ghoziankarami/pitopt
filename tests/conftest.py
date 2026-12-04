@@ -60,12 +60,22 @@ def discover_runs() -> list[Path]:
     valid: list[Path] = []
     for p in candidates:
         try:
-            meta = json.loads(p.read_text()).get("meta", {})
-            if meta.get("job_id"):
+            if _is_run_result(json.loads(p.read_text())):
                 valid.append(p)
         except Exception:
             continue
     return valid
+
+
+def _is_run_result(doc: dict) -> bool:
+    """Recognize current result documents without relying on UI job metadata."""
+    meta = doc.get("meta", {}) if isinstance(doc, dict) else {}
+    return bool(
+        isinstance(meta, dict) and meta.get("schema_version") == 1
+        and isinstance(meta.get("name"), str) and meta["name"]
+        and isinstance(doc.get("kpis"), dict) and isinstance(doc.get("pit_by_pit"), list)
+        and isinstance(doc.get("input_contract"), dict)
+    )
 
 
 def run_id(path: Path) -> str:

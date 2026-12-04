@@ -150,6 +150,7 @@ def schedule_production(
     by_shell: bool = True,
     capacity_basis: str = "tonnes",
     order: np.ndarray | None = None,
+    lom_limit_periods: int | None = None,
 ) -> pd.DataFrame:
     """
     Fill periods in mining order up to capacity and discount the cash flow.
@@ -193,13 +194,15 @@ def schedule_production(
         raise ValueError("Schedule quantities must be non-negative")
     if (feed > ore_capacity).any() or (total_capacity is not None and (moved > total_capacity).any()):
         raise ValueError("A whole block exceeds period capacity; reblock or increase capacity")
-    period_index = np.empty(len(pit), dtype=int)
+    period_index = np.zeros(len(pit), dtype=int)
     period, used_feed, used_moved = 1, 0.0, 0.0
     for i, (block_feed, block_moved) in enumerate(zip(feed, moved)):
         if (used_feed + block_feed > ore_capacity
                 or (total_capacity is not None and used_moved + block_moved > total_capacity)):
             period += 1
             used_feed, used_moved = 0.0, 0.0
+        if lom_limit_periods is not None and period > lom_limit_periods:
+            break
         if period > max_periods:
             raise ValueError("Required schedule exceeds max_periods; increase the horizon or capacity")
         period_index[i] = period
@@ -207,7 +210,10 @@ def schedule_production(
         used_moved += block_moved
 
     # Cash follows the actual tagged blocks, including waste mining costs.
-    scheduled = pit.assign(period=period_index, _is_ore=is_ore.astype(bool), _cash=value)
+    mined_mask = period_index > 0
+    scheduled = pit.loc[mined_mask].assign(
+        period=period_index[mined_mask], _is_ore=is_ore[mined_mask].astype(bool), _cash=value[mined_mask]
+    )
     product_columns = [c for c in scheduled.columns if c.endswith("_tonnes") and c not in ("rock_tonnes", "ore_tonnes")]
 
     aggregation = {
@@ -236,7 +242,7 @@ def schedule_production(
     report = report.reset_index()
     # Period each block is mined in, keyed on the block model's own index —
     # what the per-period surfaces and the sequence check are built from.
-    report.attrs["block_period"] = pd.Series(period_index, index=order)
+    report.attrs["block_period"] = pd.Series(period_index[mined_mask], index=order[mined_mask])
     return report
 
 
@@ -251,6 +257,65 @@ def schedule_summary(schedule: pd.DataFrame) -> dict:
     }
 
 
+def financial_metrics(
+    schedule: pd.DataFrame | None,
+    discount_rate: float,
+    capex: float = 0.0,
+    period_years: float = 1.0,
+) -> dict:
+    """Compute CAPEX-adjusted NPV, Internal Rate of Return (IRR), and undiscounted Payback Period (years)."""
+    if schedule is None or schedule.empty:
+        return {"capex": float(capex), "npv_before_capex": 0.0, "npv_after_capex": -float(capex), "irr": None, "payback_years": None}
+
+    npv_before = float(schedule["discounted_cash_flow"].sum())
+    npv_after = npv_before - float(capex)
+    periods = schedule["period"].to_numpy(float) * float(period_years)
+    cfs = schedule["cash_flow"].to_numpy(float)
+
+    # Undiscounted payback period (interpolated within the payback period)
+    payback_years: float | None = None
+    if capex > 0 or (len(cfs) and cfs[0] < 0):
+        cum = -float(capex)
+        for idx, cf in enumerate(cfs):
+            prev = cum
+            cum += float(cf)
+            if cum >= 0.0 and cf > 0.0:
+                frac = max(0.0, min(1.0, (-prev) / float(cf)))
+                payback_years = (idx + frac) * float(period_years)
+                break
+
+    # IRR via bisection on [-0.95, 50.0] whenever stream changes sign (CAPEX > 0 or negative pre-strip period)
+    irr: float | None = None
+    has_neg = capex > 0 or bool((cfs < 0).any())
+    has_pos = bool((cfs > 0).any())
+    if has_neg and has_pos:
+        def f(rate: float) -> float:
+            return -float(capex) + float(np.sum(cfs / ((1.0 + rate) ** periods)))
+
+        lo, hi = -0.95, 50.0
+        f_lo, f_hi = f(lo), f(hi)
+        if f_lo * f_hi <= 0.0:
+            for _ in range(100):
+                mid = 0.5 * (lo + hi)
+                f_mid = f(mid)
+                if abs(f_mid) <= 1e-9 or (hi - lo) <= 1e-10:
+                    lo = hi = mid
+                    break
+                if f_lo * f_mid <= 0.0:
+                    hi, f_hi = mid, f_mid
+                else:
+                    lo, f_lo = mid, f_mid
+            irr = 0.5 * (lo + hi)
+
+    return {
+        "capex": float(capex),
+        "npv_before_capex": npv_before,
+        "npv_after_capex": npv_after,
+        "irr": irr,
+        "payback_years": payback_years,
+    }
+
+
 def schedule_design(
     blocks: pd.DataFrame,
     in_design: np.ndarray,
@@ -259,6 +324,7 @@ def schedule_design(
     discount_rate: float = 0.10,
     max_periods: int = 100,
     capacity_basis: str = "tonnes",
+    lom_limit_periods: int | None = None,
 ) -> pd.DataFrame:
     """Schedule blocks inside the practical bench design (`in_design`).
 
@@ -290,4 +356,5 @@ def schedule_design(
         max_periods=max_periods,
         capacity_basis=capacity_basis,
         order=order,
+        lom_limit_periods=lom_limit_periods,
     )

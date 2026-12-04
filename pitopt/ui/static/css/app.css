@@ -57,6 +57,8 @@ header.top{height:56px;flex:none;display:flex;align-items:center;gap:16px;paddin
 .field{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
 select,input[type=text],input[type=number]{font-family:inherit;font-size:13px;color:var(--text);background:var(--panel);border:1px solid var(--input);border-radius:4px;padding:6px 8px;height:32px}
 select{max-width:340px}
+header.top .field{min-width:0}
+header.top select{min-width:0;max-width:260px;text-overflow:ellipsis}
 .runinfo{white-space:nowrap;font-size:11px;color:var(--muted);text-align:right;line-height:1.5}
 .btn{font-size:13px;font-weight:500;color:var(--text);background:var(--panel);border:1px solid var(--input);border-radius:4px;height:36px;padding:0 14px;cursor:pointer;white-space:nowrap}
 .btn:hover{background:var(--hover)}
@@ -66,6 +68,14 @@ select{max-width:340px}
 .btn.primary:hover{background:var(--accent-d)}
 .btn.danger{color:var(--bad);border-color:var(--bad-line)}
 .btn[disabled]{color:var(--faint);background:var(--panel2);cursor:not-allowed;opacity:.7}
+.btn.demo-locked,.btn.primary.demo-locked{color:var(--muted);background:var(--panel2);border-color:var(--line);opacity:1;cursor:not-allowed}
+.btn.demo-locked:hover,.btn.primary.demo-locked:hover{background:var(--panel2)}
+.lock-ico{font-size:12px;line-height:1}
+.demo-warn-note{padding:8px 16px 10px;border-top:1px solid var(--warn-line);font-size:12.5px;color:var(--text);line-height:1.5}
+.demo-warn-details{border-top:1px solid var(--warn-line)}
+.demo-warn-details>summary{padding:9px 16px;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--text);user-select:none}
+.demo-warn-details>summary:hover{background:var(--hover)}
+.banners.bad .demo-warn-note,.banners.bad .demo-warn-details{border-top-color:var(--bad-line)}
 .btn.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-d)}
 .shell{flex:1;display:flex;min-height:0}
 nav.side{width:236px;flex:none;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;overflow:auto}
@@ -241,12 +251,21 @@ table.t input.chg{border-color:var(--accent);background:var(--accent-soft)}
 .bar{height:6px;background:var(--line2);border-radius:3px;margin-top:6px;overflow:hidden}.bar>div{height:100%;background:var(--accent)}
 
 header>*{flex:none}header>.grow{flex:1 1 0}.tabs.lang{flex:none}
-@media (max-width:1360px){header.top .runinfo{display:none}}
+@media (max-width:1700px){header.top .runinfo{display:none}}  /* long dataset/scenario names + the AI and locked buttons need the room */
 .demo-gets{margin:10px 0 0;padding-left:18px;font-size:13px;line-height:1.7}
 #demo-banner a+a{margin-left:4px}
 
 /* tablets & phones: the side nav becomes a scrolling strip above the content, the header wraps */
 .prov-row .prov-key{width:210px}
+.ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.ws-card{border:1px solid var(--line);border-radius:8px;padding:14px;background:var(--panel2);display:flex;flex-direction:column;justify-content:space-between}
+.ws-card.active{border-color:var(--accent);background:var(--accent-soft)}
+.pitopt-tut-card{position:fixed;right:20px;bottom:20px;width:min(380px,92vw);background:var(--panel);border:1px solid var(--accent-line);border-radius:10px;padding:16px 18px;box-shadow:0 12px 32px rgba(0,0,0,.22);z-index:55;display:flex;flex-direction:column;gap:10px}
+.pitopt-tut-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pitopt-tut-badge{font-size:11px;font-weight:600;color:var(--accent);letter-spacing:.04em;text-transform:uppercase}
+.pitopt-tut-title{margin:0;font-size:15px;line-height:1.3}
+.pitopt-tut-body{margin:0;font-size:13px;line-height:1.55;color:var(--muted)}
+.pitopt-tut-actions{display:flex;align-items:center;gap:8px;margin-top:4px}
 @media (max-width:768px){
   #demo-banner{height:auto;flex-wrap:wrap;padding:6px 10px;text-align:center}
   #app,body.demo #app{height:auto;min-height:100vh}

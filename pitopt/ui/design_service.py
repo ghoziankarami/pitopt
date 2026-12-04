@@ -39,7 +39,7 @@ from shapely.geometry.base import BaseGeometry
 
 from ..core.cancel import Cancelled, CancelToken
 from ..core.design_detail.builder import DesignDetail, build_design
-from ..core.design_detail.config import BermConfig
+from ..core.design_detail.config import BermConfig, validate_detail
 from ..core.design_detail.footprint import level_footprint
 from ..core.design_detail.parameters import berm_width, inter_ramp_angle_deg, resolve_sectors
 from ..core.design_detail.ramp import size_ramp, wall_tables
@@ -96,14 +96,22 @@ class DesignService:
 
     # ── configuration ──
     @staticmethod
-    def _overrides(params: dict | None) -> dict:
+    def _overrides(params: dict | None, *, enable_detail: bool = True) -> dict:
         """UI edits are {"ramp.width_m": 25, ...} relative to design.detail; the config takes dotted paths."""
         merged = {f"design.detail.{path}": value for path, value in (params or {}).items()}
-        merged["design.detail.enabled"] = True            # asking for a design is asking for it, whatever the file says
+        merged["design.detail.enabled"] = enable_detail   # asking for a design is asking for it, whatever the file says
         return merged
 
-    def config(self, project: str, scenario: str, params: dict | None = None):
-        return self.app.config_for(project, scenario, self._overrides(params))
+    def config(self, project: str, scenario: str, params: dict | None = None, *, validate_ready: bool = True):
+        if validate_ready:
+            return self.app.config_for(project, scenario, self._overrides(params, enable_detail=True))
+        # Screen state and shell plan views must stay editable even before the user supplies ramp width
+        # (e.g. a wizard-uploaded project has no ramp.truck_width_m yet). Keep all non-completeness checks active.
+        cfg = self.app.config_for(project, scenario, self._overrides(params, enable_detail=False))
+        cfg.design.detail.enabled = True
+        if cfg.design.enabled:
+            validate_detail(cfg.design.detail, cfg.design.bench_height, require_ramp_ready=False)
+        return cfg
 
     def _key(self, project: str, scenario: str, cfg) -> str:
         results = self.app.results_path(project, scenario)
@@ -122,7 +130,7 @@ class DesignService:
         out["blocks_ready"] = (self.app.output_dir(project, scenario)[0] / f"{results['meta']['name']}_blocks.csv").exists()
         out["files"] = results["outputs"]
         try:
-            cfg = self.config(project, scenario, params)
+            cfg = self.config(project, scenario, params, validate_ready=False)
         except ValueError as exc:
             return {**out, "params_error": str(exc)}
         out["params"] = asdict(cfg.design)
@@ -272,7 +280,9 @@ class DesignService:
         s = self.session(project, scenario)
         d, cfg = s.detail, s.cfg
         ramp = d.ramp
-        (cx, cy), top, _ = wall_tables(d.stack)
+        (cx, cy), top, _ = wall_tables(
+            d.stack, multi_part=cfg.design.detail.ramp.multi_part if cfg.design.detail.ramp.enabled else "strict"
+        )
         edges = None
         if ramp is not None and len(ramp.x) > 1:
             left, right = design_export.road_edges(ramp, ramp.sizing.width_m / 2.0)
@@ -317,7 +327,7 @@ class DesignService:
             session = self.session(project, scenario)
         blocks = session.blocks if session else self.app.block_table(project, scenario)
         in_pit = session.in_pit if session else blocks["in_pit"].to_numpy().astype(bool)
-        cfg = session.cfg if session else self.config(project, scenario)
+        cfg = session.cfg if session else self.config(project, scenario, validate_ready=False)
         levels = np.unique(np.round(blocks["z"].to_numpy(), 6))
         shell_levels = np.unique(np.round(blocks.loc[in_pit, "z"].to_numpy(), 6))
         target = float(shell_levels[len(shell_levels) // 2]) if rl is None else rl

@@ -16,6 +16,8 @@ upside, not mining phases.
 """
 from __future__ import annotations
 
+from html import escape
+
 import numpy as np
 import pandas as pd
 
@@ -243,6 +245,9 @@ def write_interactive_3d(
     path: str,
     title: str,
     pit_label: str = "Final pit",
+    *,
+    crs: str | None = None,
+    vertical_datum: str | None = None,
 ) -> None:
     """Self-contained HTML: rotate, zoom, toggle each pushback shell. The
     vertical exaggeration can be changed live from the aspect buttons."""
@@ -268,7 +273,9 @@ def write_interactive_3d(
         return {"x": float(np.ptp(xs)) / span, "y": float(np.ptp(ys)) / span, "z": relief * v / span}
 
     fig.update_layout(
-        title=f"{title} — {pit_label}, pushbacks and end-of-period surfaces (click legend to toggle)",
+        title=f"{title} — {pit_label}, pushbacks and end-of-period surfaces (click legend to toggle)"
+              + (f"<br><sup>CRS: {escape(str(crs)) if crs else 'unspecified'} · Vertical datum: "
+                 f"{escape(str(vertical_datum)) if vertical_datum else 'unspecified'}</sup>" if crs or vertical_datum else ""),
         scene={"aspectmode": "manual", "aspectratio": aspect(ve), "xaxis_title": "Easting", "yaxis_title": "Northing", "zaxis_title": "RL"},
         updatemenus=[
             {
@@ -290,6 +297,15 @@ def write_interactive_3d(
     vendor_plotly = Path(__file__).resolve().parents[1] / "ui" / "static" / "vendor" / "plotly.min.js"
     include_js: bool | str = str(vendor_plotly) if vendor_plotly.is_file() else True
     fig.write_html(path, include_plotlyjs=include_js)
+    metadata = []
+    if crs:
+        metadata.append(f'<meta name="crs" content="{escape(str(crs), quote=True)}">')
+    if vertical_datum:
+        metadata.append(f'<meta name="vertical-datum" content="{escape(str(vertical_datum), quote=True)}">')
+    if metadata:
+        html = Path(path).read_text(encoding="utf-8")
+        html = html.replace("<head>", "<head>\n" + "\n".join(metadata), 1)
+        Path(path).write_text(html, encoding="utf-8")
 
 
 def pushback_table(blocks: pd.DataFrame, labels: dict[int, str], products: list[str]) -> pd.DataFrame:

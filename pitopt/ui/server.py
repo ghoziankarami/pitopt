@@ -42,6 +42,7 @@ from scipy.ndimage import map_coordinates
 from ..core.cancel import Cancelled, CancelToken
 from ..provenance import StaleResults, freshness
 from .design_service import DesignService
+from .mcp_controller import MCPController
 from .staging import discard, promote, staging_dir
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -124,7 +125,8 @@ class App:
         # see Handler._guard. Never trust this for anything but that header check.
         self.extra_hosts = extra_hosts
         self.demo_mode = demo_mode
-        self.demo_projects = frozenset({"example_tin", "porphyry_synthetic"})
+        self.demo_projects = frozenset({"example_tin", "porphyry_synthetic", "openpit_gold"})
+        self.mcp = MCPController()
 
     # ── discovery ──
     def scenario_files(self, project: str) -> list[Path]:
@@ -159,7 +161,8 @@ class App:
                     "run_at": self._run_at(results),
                 })
             if scenarios:
-                out.append({"id": folder.name, "title": title, "scenarios": scenarios,
+                kind = "sample" if folder.name in {"openpit_gold", "openpit_nickel", "porphyry_synthetic", "tutorial_marvin", "example_tin"} else "user"
+                out.append({"id": folder.name, "title": title, "kind": kind, "scenarios": scenarios,
                             "_key": (bool((folder / "raw").exists()), order, folder.name)})
         # `project.order` (lower first) picks the default; projects holding raw client data (raw/) go last
         out.sort(key=lambda p: p["_key"])
@@ -769,6 +772,67 @@ def make_handler(app: App):
                 return d.section(project, scenario, (float(q["x1"]), float(q["y1"])), (float(q["x2"]), float(q["y2"])))
             raise KeyError(f"rute desain tidak dikenal: {route}")
 
+        @staticmethod
+        def _validate_loopback_ai_url(raw_url: str) -> str:
+            parsed = urlparse(str(raw_url or "").strip())
+            if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost"):
+                raise ValueError("proxy AI lokal hanya mengizinkan endpoint loopback http://127.0.0.1 atau http://localhost")
+            if parsed.username or parsed.password:
+                raise ValueError("URL endpoint tidak boleh memuat kredensial")
+            return parsed.geturl()
+
+        def _ai_local_models(self, base_url: str) -> dict:
+            import urllib.error
+            import urllib.request
+
+            base = self._validate_loopback_ai_url(base_url).rstrip("/")
+            models: list[str] = []
+            for suffix in ("/api/tags", "/v1/models"):
+                try:
+                    req = urllib.request.Request(base + suffix, method="GET")
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    if isinstance(data, dict) and isinstance(data.get("models"), list):
+                        models.extend(str(m.get("name")) for m in data["models"] if isinstance(m, dict) and m.get("name"))
+                    elif isinstance(data, dict) and isinstance(data.get("data"), list):
+                        models.extend(str(m.get("id")) for m in data["data"] if isinstance(m, dict) and m.get("id"))
+                    if models:
+                        break
+                except (urllib.error.URLError, OSError, ValueError):
+                    continue
+            return {"ok": True, "base": base, "models": list(dict.fromkeys(models))}
+
+        def _ai_local_chat(self, body: dict) -> dict:
+            import urllib.error
+            import urllib.request
+
+            endpoint = self._validate_loopback_ai_url(body.get("endpoint", ""))
+            payload = body.get("payload")
+            if not isinstance(payload, dict):
+                raise ValueError("payload chat harus berupa objek JSON")
+            headers = {"Content-Type": "application/json"}
+            api_key = str(body.get("api_key") or "").strip()
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+
+            class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect blocked by local AI bridge", headers, fp)
+
+            opener = urllib.request.build_opener(_NoRedirect())
+            req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with opener.open(req, timeout=60) as resp:
+                    return json.loads(resp.read().decode("utf-8", errors="replace"))
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:200]
+                raise ValueError(f"HTTP {exc.code}: {detail}") from None
+
         def _design_post(self, route: str, body: dict):
             d, project, scenario = app.design, body.get("project", ""), body.get("scenario", "")
             if app.demo_mode and route in ("state", "run"):
@@ -815,11 +879,23 @@ def make_handler(app: App):
             try:
                 if url.path == "/api/meta":
                     return self._json({"demo": app.demo_mode, "repo_url": DEMO_REPO_URL, "version": __import__("pitopt").__version__,
-                                       "default_project": (os.environ.get("PITOPT_DEFAULT_PROJECT") or "porphyry_synthetic") if app.demo_mode else None})
+                                       "default_project": os.environ.get("PITOPT_DEFAULT_PROJECT") or (next((n for n in ("openpit_gold", "porphyry_synthetic") if (app.projects_dir / n).is_dir()), None) if app.demo_mode else None)})
                 if app.demo_mode and q.get("project") and q["project"] not in app.demo_projects:
                     return self._json({"error": "proyek tidak tersedia di demo publik"}, 404)
-                if app.demo_mode and url.path in {"/api/package", "/api/delete-preview", "/api/inspect", "/api/uniques"}:
+                if app.demo_mode and url.path in {"/api/package", "/api/delete-preview", "/api/inspect", "/api/uniques", "/api/ai/local/models", "/api/mcp/status", "/api/mcp/poll"}:
                     return self._json({"error": "endpoint dinonaktifkan di demo publik"}, 403)
+                if url.path == "/api/mcp/status":
+                    return self._json(app.mcp.status(include_token=False))
+                if url.path == "/api/mcp/poll":
+                    cid = str(q.get("client_id") or "ui-default")[:64]
+                    wait_t = min(15.0, max(0.05, float(q.get("timeout", "2.0"))))
+                    return self._json(app.mcp.poll_bridge(cid, timeout=wait_t))
+                if url.path == "/api/ai/local/models":
+                    return self._json(self._ai_local_models(q.get("base", "http://127.0.0.1:11434")))
+                if url.path == "/api/datasets":
+                    from ..io.datasets import list_orebit_datasets
+
+                    return self._json({"datasets": list_orebit_datasets(app.projects_dir)})
                 if url.path == "/api/projects":
                     return self._json(app.list_projects())
                 if url.path == "/api/results":
@@ -958,6 +1034,26 @@ def make_handler(app: App):
                     return self._json(onboard.reblock_file(folder, body))
                 if url.path == "/api/create-project":
                     return self._json(app.create_project(body))
+                if url.path == "/api/ai/local/chat":
+                    return self._json(self._ai_local_chat(body))
+                if url.path == "/api/mcp/enable":
+                    return self._json(app.mcp.enable())
+                if url.path == "/api/mcp/disable":
+                    return self._json(app.mcp.disable())
+                if url.path == "/api/mcp/rotate":
+                    return self._json(app.mcp.rotate_token())
+                if url.path == "/api/mcp/reply":
+                    ok_replied = app.mcp.reply_bridge(
+                        str(body.get("id") or ""),
+                        bool(body.get("ok")),
+                        result=body.get("result"),
+                        error=body.get("error"),
+                    )
+                    return self._json({"ok": ok_replied})
+                if url.path == "/api/datasets/import":
+                    from ..io.datasets import install_orebit_dataset
+
+                    return self._json(install_orebit_dataset(str(body.get("id", "")), app.projects_dir))
                 if url.path == "/api/quick/ram":
                     from . import onboard
 
@@ -1010,6 +1106,11 @@ class UIServer(ThreadingHTTPServer):
     # The page loads ~45 ES modules at once; the socketserver default backlog of 5 drops some of
     # them on macOS (ERR_SOCKET_NOT_CONNECTED) and the app then hangs on its loading screen.
     request_queue_size = 128
+
+
+def make_server(root: Path, host: str = "127.0.0.1", port: int = 8765) -> UIServer:
+    app = App(Path(root))
+    return UIServer((host, port), make_handler(app))
 
 
 def serve(root: str = ".", port: int = 8765, open_browser: bool = True, public_host: str | None = None,

@@ -1,0 +1,250 @@
+# Synthetic Open-Pit Gold (Gunung Kencana Au-Ag) — Layered-Domain Scenario
+# Raw data is NOT bundled; fetch and SHA256-verify it first:
+#   python scripts/fetch_openpit_gold.py
+#
+# Attribution: Orebit Open-Pit Datasets "04-emas-open-pit" (Gunung Kencana),
+# CC BY 4.0 — https://github.com/ghoziankarami/orebit-datasets/tree/main/04-emas-open-pit
+# Synthetic model for teaching and software verification; not JORC/KCMI compliant.
+
+project:
+  order: 2
+  name: openpit_gold
+  title: "Open-Pit Gold — Gunung Kencana (Au-Ag)"
+  scenario: "Domain Berlapis"
+
+block_model:
+  path: data/block_model.csv
+  x_col: X
+  y_col: Y
+  z_col: Z
+  density_col: DENSITY
+  domain_col: DOMAIN
+  class_col: CLASS
+  dx_col: DX
+  dy_col: DY
+  dz_col: DZ
+  dx: 15.0
+  dy: 15.0
+  dz: 10.0
+  crs: EPSG:32748
+  vertical_datum: MSL
+
+surface:
+  path: data/surface_topo.dxf
+  format: dxf
+
+slope:
+  overall_angle_deg: 42.0
+  domain_angles:
+    OXIDE: 35.0
+    TRANS: 42.0
+    FRESH: 48.0
+
+economics:
+  grade_basis: gpt
+  mining_recovery: 1.0
+  dilution: 0.0
+  royalty_rate: 0.0
+  mining_cost_per_tonne: 4.0
+  mining_cost_per_volume: 0.0
+  mining_cost_increment_per_m: 0.0
+  rehabilitation_cost_per_tonne: 0.0
+  rehabilitation_cost_per_volume: 0.0
+  processing_cost_per_tonne: 18.0
+  processing_cost_per_volume: 0.0
+  products:
+    - name: AU
+      grade_col: AU_GPT
+      price: 70.0
+      price_unit: g
+      plant_recovery: 0.9
+      density: 1.0
+      processing_cost_per_tonne: 0.0
+      selling_cost_per_tonne: 0.0
+      selling_cost_per_volume: 0.0
+    - name: AG
+      grade_col: AG_GPT
+      price: 0.85
+      price_unit: g
+      plant_recovery: 0.7
+      density: 1.0
+      processing_cost_per_tonne: 0.0
+      selling_cost_per_tonne: 0.0
+      selling_cost_per_volume: 0.0
+
+design:
+  enabled: true
+  bench_height: 10.0
+  bench_face_angle_deg: 65.0
+  cell: 5.0
+  detail:
+    enabled: false
+    anchor: floor
+    berm:
+      method: slope
+    sectors:
+      - name: north
+        azimuth_from: 315
+        azimuth_to: 45
+        face_angle_deg: 60.0
+      - name: east
+        azimuth_from: 45
+        azimuth_to: 135
+        face_angle_deg: 63.0
+      - name: south
+        azimuth_from: 135
+        azimuth_to: 225
+        face_angle_deg: 66.0
+      - name: west
+        azimuth_from: 225
+        azimuth_to: 315
+        face_angle_deg: 63.0
+    ramp:
+      enabled: true
+      pattern: spiral
+      multi_part: primary_lobe
+      truck_width_m: 6.5
+      lanes: 2
+      safety_berm_m: 2.0
+      drain_m: 0.5
+      grade_pct: 9.0
+      grade_min_pct: 8.0
+      grade_max_pct: 10.0
+    limits:
+      min_mining_width_m: 30.0
+      widen_floor_to_min_width: true
+    grade_classes:
+      grade_col: AU_GPT
+      breaks: [0.3, 0.7, 1.5]
+      names: [low, medium, high, very_high]
+
+shells:
+  revenue_factors: [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]
+
+final_pit:
+  criterion: average
+  tolerance: 0.01
+
+pushbacks:
+  method: shells
+  duration_years: auto
+  target_duration_years: 1.5
+  max_vertical_advance_m: 80.0
+  max_pushbacks: 6
+  min_width: 50.0
+  max_narrow: 0.3
+  bench_lag_m: 10.0
+
+schedule:
+  enabled: true
+  periods: 10
+  period_years: 1.0
+  basis: tonnes
+  discount_rate: 0.1
+
+sensitivity:
+  enabled: false
+
+output:
+  directory: outputs
+  write_dxf: true
+  dxf_cell: 2.5
+  write_excel: true
+  write_pdf: true
+  write_3d: true
+  write_design_detail: true
+
+provenance:
+  economics.mining_cost_per_tonne:
+    source: asumsi
+    note: "Illustrative mining cost only; no mine cost supplied by dataset README."
+  economics.processing_cost_per_tonne:
+    source: asumsi
+    note: "Illustrative processing cost only; no process cost supplied by dataset README."
+  economics.products.AU.price:
+    source: asumsi
+    note: "Illustrative USD 70/g gold price; not a market quote or study input."
+  economics.products.AU.plant_recovery:
+    source: asumsi
+    note: "Illustrative gold plant recovery; dataset README provides no metallurgical testwork."
+  economics.products.AG.price:
+    source: asumsi
+    note: "Illustrative USD 0.85/g silver price; no silver price supplied by dataset README."
+  economics.products.AG.plant_recovery:
+    source: asumsi
+    note: "Illustrative silver plant recovery; dataset README provides no metallurgical testwork."
+  economics.mining_recovery:
+    source: asumsi
+    note: "Explicit engine-default assumption; dataset README provides no mining recovery."
+  economics.dilution:
+    source: asumsi
+    note: "Explicit engine-default assumption; dataset README provides no dilution factor."
+  economics.royalty_rate:
+    source: asumsi
+    note: "Explicit engine-default assumption; dataset README provides no fiscal royalty."
+  economics.mining_cost_per_volume:
+    source: asumsi
+    note: "Explicit zero assumption (tonne-basis costs used); not supplied by dataset README."
+  economics.mining_cost_increment_per_m:
+    source: asumsi
+    note: "Explicit zero assumption; dataset README provides no haulage depth increment."
+  economics.rehabilitation_cost_per_tonne:
+    source: asumsi
+    note: "Explicit zero assumption; dataset README provides no rehabilitation cost."
+  economics.rehabilitation_cost_per_volume:
+    source: asumsi
+    note: "Explicit zero assumption; dataset README provides no rehabilitation cost."
+  economics.processing_cost_per_volume:
+    source: asumsi
+    note: "Explicit zero assumption (tonne-basis costs used); not supplied by dataset README."
+  economics.products.AU.density:
+    source: asumsi
+    note: "Explicit engine-default assumption (unused for gpt basis); not supplied by dataset README."
+  economics.products.AU.processing_cost_per_tonne:
+    source: asumsi
+    note: "Explicit zero per-product processing surcharge; not supplied by dataset README."
+  economics.products.AU.selling_cost_per_tonne:
+    source: asumsi
+    note: "Explicit zero selling/refining charge; not supplied by dataset README."
+  economics.products.AU.selling_cost_per_volume:
+    source: asumsi
+    note: "Explicit zero selling/refining charge; not supplied by dataset README."
+  economics.products.AG.density:
+    source: asumsi
+    note: "Explicit engine-default assumption (unused for gpt basis); not supplied by dataset README."
+  economics.products.AG.processing_cost_per_tonne:
+    source: asumsi
+    note: "Explicit zero per-product processing surcharge; not supplied by dataset README."
+  economics.products.AG.selling_cost_per_tonne:
+    source: asumsi
+    note: "Explicit zero selling/refining charge; not supplied by dataset README."
+  economics.products.AG.selling_cost_per_volume:
+    source: asumsi
+    note: "Explicit zero selling/refining charge; not supplied by dataset README."
+  slope.overall_angle_deg:
+    source: asumsi
+    note: "Illustrative baseline 42 deg overall slope; dataset README supplies no geotechnical parameters."
+  slope.domain_angles:
+    source: asumsi
+    note: "Illustrative weathering-domain angles (OXIDE 35, TRANS 42, FRESH 48 deg); no geotechnical study provided."
+  design.bench_face_angle_deg:
+    source: asumsi
+    note: "Illustrative 65 deg bench face angle; dataset README supplies no geotechnical face angle."
+  design.detail.sectors:
+    source: asumsi
+    note: "Illustrative azimuth sectors and face angles; not a geotechnical recommendation."
+  design.detail.ramp.truck_width_m:
+    source: asumsi
+    note: "Illustrative haul truck width (6.5 m); no fleet specification supplied by dataset README."
+  design.detail.ramp.grade_pct:
+    source: asumsi
+    note: "Illustrative 9% ramp grade; no fleet haulage study supplied by dataset README."
+  design.detail.limits.min_mining_width_m:
+    source: asumsi
+    note: "Illustrative 30 m minimum mining width; no equipment operating-width study supplied."
+  schedule.periods:
+    source: asumsi
+    note: "Illustrative 10-year mine-life target; dataset README supplies no production schedule."
+  schedule.discount_rate:
+    source: asumsi
+    note: "Illustrative 10% discount rate; dataset README supplies no financial discount rate."

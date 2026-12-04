@@ -236,3 +236,100 @@ def test_build_design_applies_domain_angles_when_no_manual_sectors():
     assert by_name["weak"].berm_width > by_name["strong"].berm_width
     assert by_name["weak"].ira_deg == pytest.approx(35.0)
     assert by_name["strong"].ira_deg == pytest.approx(50.0)
+
+
+def test_build_design_stratifies_domain_berms_by_elevation_and_blocks_steep_overrides():
+    import pandas as pd
+
+    from pitopt.config import BermConfig, DesignConfig, DesignDetailConfig, ProjectConfig, RampConfig, SlopeConfig
+    from pitopt.core.design_detail.builder import build_design
+
+    rows = []
+    # 3 benches: deep FRESH (48 deg) at z=-15, mid TRANS (42 deg) at z=-5, upper OXIDE (35 deg) at z=+5
+    for z, dom in ((-15.0, "FRESH"), (-5.0, "TRANS"), (5.0, "OXIDE")):
+        for y in (-40.0, -20.0, 0.0, 20.0, 40.0):
+            for x in (-40.0, -20.0, 0.0, 20.0, 40.0):
+                rows.append({"x": x, "y": y, "z": z, "dx": 20.0, "dy": 20.0, "dz": 10.0,
+                             "domain": dom, "rock_tonnes": 10000.0,
+                             "ore_tonnes": 0.0, "value": -1000.0, "destination": 0})
+    blocks = pd.DataFrame(rows)
+    in_pit = (blocks["x"].abs() <= 20.0) & (blocks["y"].abs() <= 20.0)
+    cfg = ProjectConfig.from_yaml(ROOT / "projects/example_tin/project.yaml")
+    cfg.slope = SlopeConfig(overall_angle_deg=42.0, domain_angles={"OXIDE": 35.0, "TRANS": 42.0, "FRESH": 48.0})
+    cfg.design = DesignConfig(bench_height=10.0, bench_face_angle_deg=70.0,
+                              detail=DesignDetailConfig(enabled=True, berm=BermConfig(method="slope"),
+                                                        ramp=RampConfig(enabled=False)))
+    result = build_design(blocks, in_pit.to_numpy(), cfg)
+    assert result.validation.status("ira") == "OK"
+    # Upper berm (between TRANS and OXIDE) must be wider than lower berm (between FRESH and TRANS)
+    s0 = result.sectors[0]
+    assert len(s0.bench_berms) == 3
+    assert s0.bench_berms[2] > s0.bench_berms[1] > 0.0
+
+    # Honest BLOKIR enforcement: if manual berm is too narrow (1.0 m -> ~60 deg IRA > 35 deg OXIDE limit), validator MUST block!
+    cfg_steep = ProjectConfig.from_yaml(ROOT / "projects/example_tin/project.yaml")
+    cfg_steep.slope = cfg.slope
+    cfg_steep.design = DesignConfig(bench_height=10.0, bench_face_angle_deg=70.0,
+                                    detail=DesignDetailConfig(enabled=True, berm=BermConfig(method="manual", width=1.0),
+                                                              ramp=RampConfig(enabled=False)))
+    res_steep = build_design(blocks, in_pit.to_numpy(), cfg_steep)
+    assert res_steep.validation.status("ira") == "BLOKIR"
+
+    # Also block if domain_angles is configured on a block table lacking a domain column
+    res_nodom = build_design(blocks.drop(columns=["domain"]), in_pit.to_numpy(), cfg)
+    assert res_nodom.validation.status("ira") == "BLOKIR"
+
+
+def test_wizard_project_without_ramp_width_allows_state_and_editing(api):
+    from pitopt.config import ProjectConfig
+    from pitopt.pipeline import run
+    from pitopt.ui.onboard import build_project
+
+    slug, raw = build_project({
+        "title": "Wizard No Ramp Width",
+        "slug": "wizard_unset_ramp",
+        "block_model": {
+            "file": "example_block_model.csv",
+            "x_col": "XC", "y_col": "YC", "z_col": "ZC",
+            "dx": 10.0, "dy": 10.0, "dz": 5.0, "density": 1.8,
+        },
+        "economics": {
+            "mining_cost_per_tonne": 2.5,
+            "processing_cost_per_tonne": 9.5,
+            "products": [{"name": "SN", "grade_col": "SN_PCT", "price": 30000.0, "plant_recovery": 0.85}],
+        },
+        "slope_angle": 38.0,
+        "capacity": 250000.0,
+    })
+    raw["output"] = {"directory": "outputs"}
+    proj_dir = api.root / "projects" / slug
+    (proj_dir / "data").mkdir(parents=True)
+    shutil.copy2(ROOT / "projects/example_tin/example_block_model.csv", proj_dir / "data/example_block_model.csv")
+    (proj_dir / "project.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
+
+    cfg = ProjectConfig.from_yaml(str(proj_dir / "project.yaml"))
+    for option in ("write_excel", "write_pdf", "write_3d", "write_plot", "write_dxf", "write_design_detail"):
+        setattr(cfg.output, option, False)
+    run(cfg, verbose=False, context={"project": slug, "scenario": "project"})
+
+    state = api("/api/design/state", {"project": slug, "scenario": "project"})
+    assert state["has_results"] and state["blocks_ready"]
+    assert "params_error" not in state
+    assert "ramp" not in state
+    assert state["params"]["detail"]["ramp"]["truck_width_m"] is None
+
+    plan = api(f"/api/design/plan?project={slug}&scenario=project")
+    assert len(plan["x"]) > 0
+
+    err = api("/api/design/run", {"project": slug, "scenario": "project"}, expect=400)
+    assert "truck_width_m" in err["error"]
+
+    bad = api("/api/design/state", {"project": slug, "scenario": "project", "params": {"ramp.truck_width_m": -1.0}})
+    assert "truck_width_m" in bad["params_error"]
+
+    edited = api("/api/design/state", {"project": slug, "scenario": "project", "params": {"ramp.truck_width_m": 6.5}})
+    assert "params_error" not in edited
+    assert edited["ramp"]["width_m"] == pytest.approx(22.75)
+
+    job = api("/api/design/run", {"project": slug, "scenario": "project", "params": {"ramp.truck_width_m": 6.5}})["job"]
+    assert wait_done(api, job)["status"] == "done"

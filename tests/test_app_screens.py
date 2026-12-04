@@ -543,3 +543,129 @@ def test_wcag_accessibility_aria_focus_and_contrast(browser, site):
     finally:
         pg.close()
 
+
+@pytest.mark.parametrize("width,height", [(390, 844), (1440, 900)])
+def test_landing_page_responsive_bilingual_contrast_and_demo_entry(browser, tmp_path, width, height):
+    """Landing `/` has 0 horizontal overflow on 390px & 1440px in ID/EN, WCAG AA contrast, and /demo enters cleanly."""
+    src = ROOT / "projects" / "example_tin"
+    if not src.exists():
+        pytest.skip("example_tin project missing")
+    project = tmp_path / "projects" / "example_tin"
+    shutil.copytree(src, project, ignore=shutil.ignore_patterns("outputs", "out"))
+    raw = yaml.safe_load((project / "project.yaml").read_text())
+    raw["output"] = {"directory": "out"}
+    (project / "project.yaml").write_text(yaml.safe_dump(raw))
+    if (RUNS / "example_tin").exists():
+        shutil.copytree(RUNS / "example_tin", project / "out")
+
+    server = UIServer(("127.0.0.1", 0), make_handler(App(tmp_path, demo_mode=True)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+
+    pg = browser.new_page(viewport={"width": width, "height": height})
+    pg.set_default_timeout(45000)
+    problems = []
+    forbidden = []
+    bad_responses = []
+    pg.on("pageerror", lambda e: problems.append(f"pageerror: {e}"))
+    pg.on(
+        "console",
+        lambda m: problems.append(f"console: {m.text}")
+        if m.type == "error" and "Failed to load resource" not in m.text
+        else None,
+    )
+    pg.on(
+        "response",
+        lambda r: (
+            forbidden.append(f"{r.status} {r.url}") if r.status == 403 else None,
+            bad_responses.append(f"{r.status} {r.url}")
+            if r.status >= 400 and "/media/" not in r.url
+            else None,
+        ),
+    )
+    try:
+        pg.goto(url + "/")
+        pg.wait_for_selector("#demo-vs-lokal table.cmp")
+        pg.wait_for_selector("#tutorial")
+
+        for lang, expected_h2, expected_tut in (
+            ("id", "Demo web vs Instal lokal", "Tutorial data nyata: MineLib marvin (Cu-Au)"),
+            ("en", "Web demo vs Local install", "Real-data tutorial: MineLib marvin (Cu-Au)"),
+        ):
+            pg.click(f"#lang-{lang}")
+            pg.wait_for_timeout(150)
+            assert pg.inner_text("#demo-vs-lokal h2").strip() == expected_h2
+            assert pg.inner_text("#tutorial h2").strip() == expected_tut
+            metrics = pg.evaluate("""() => {
+                const doc = document.documentElement;
+                const nav = document.querySelector('header.top nav.links');
+                const tbl = document.querySelector('#demo-vs-lokal table.cmp');
+                return {
+                    scrollWidth: doc.scrollWidth,
+                    clientWidth: doc.clientWidth,
+                    navRight: nav ? nav.getBoundingClientRect().right : 0,
+                    tblRight: tbl ? tbl.getBoundingClientRect().right : 0,
+                };
+            }""")
+            assert metrics["scrollWidth"] <= metrics["clientWidth"], f"{width}px {lang}: {metrics}"
+            assert metrics["navRight"] <= metrics["clientWidth"] + 1, f"{width}px {lang}: nav overflow {metrics}"
+            assert metrics["tblRight"] <= metrics["clientWidth"] + 1, f"{width}px {lang}: table overflow {metrics}"
+
+        if width == 1440:
+            for theme in ("light", "dark"):
+                pg.evaluate(f"document.documentElement.dataset.theme = '{theme}'")
+                pg.wait_for_timeout(100)
+                fails = pg.evaluate("""() => {
+                    const parse = (c) => {
+                        const m = c.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+                        return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : null;
+                    };
+                    const blend = (fg, bg) => {
+                        const a = fg[3];
+                        return [fg[0]*a + bg[0]*(1-a), fg[1]*a + bg[1]*(1-a), fg[2]*a + bg[2]*(1-a)];
+                    };
+                    const lum = ([r, g, b]) => {
+                        const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+                        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+                    };
+                    const ratio = (c1, c2) => {
+                        const l1 = lum(c1), l2 = lum(c2);
+                        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                    };
+                    const bgOf = (el) => {
+                        let cur = el;
+                        while (cur) {
+                            const c = parse(getComputedStyle(cur).backgroundColor);
+                            if (c && c[3] > 0.05) return c.slice(0, 3);
+                            cur = cur.parentElement;
+                        }
+                        return parse(getComputedStyle(document.body).backgroundColor).slice(0, 3);
+                    };
+                    const out = [];
+                    for (const sel of ['.badge', '.cmp th', '.cmp td', '.cmp .st small', '.tut-stats b', '.tut-stats span', 'nav.links a', '.sub']) {
+                        for (const el of document.querySelectorAll(sel)) {
+                            const st = getComputedStyle(el);
+                            if (st.display === 'none' || el.offsetParent === null || !el.innerText.trim()) continue;
+                            const fg = parse(st.color);
+                            const bg = bgOf(el);
+                            if (!fg || !bg) continue;
+                            const r = ratio(fg[3] < 1 ? blend(fg, bg) : fg.slice(0, 3), bg);
+                            if (r < 4.5) out.push({ sel, text: el.innerText.trim().slice(0, 24), ratio: Number(r.toFixed(2)) });
+                        }
+                    }
+                    return out;
+                }""")
+                assert not fails, f"Landing {theme} contrast failures: {fails}"
+
+            pg.click('#demo-vs-lokal a.btn.primary[href="/demo"]')
+            pg.wait_for_selector("nav.side")
+            pg.wait_for_timeout(400)
+            assert not forbidden, f"Unexpected 403 entering /demo from landing: {forbidden}"
+
+        assert not bad_responses, f"Unexpected HTTP >=400 responses: {bad_responses}"
+        assert not problems, problems
+    finally:
+        pg.close()
+        server.shutdown()
+        server.server_close()
+

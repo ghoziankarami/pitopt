@@ -75,6 +75,7 @@ class BlockModelConfig:
     include_classes: list = field(default_factory=list)   # empty = keep all
     ore_domains: list = field(default_factory=list)       # empty = any domain may be ore
     unestimated_action: str = "reject"                    # "reject" | "drop" | "zero_waste"
+    downgrade_measured_to_probable: bool = False          # CP option: report Measured as Probable when modifying factors warrant
 
 
 @dataclass
@@ -110,6 +111,9 @@ class ProductConfig:
     price: float
     price_unit: str = "t"
     plant_recovery: float = 1.0
+    washing_recovery: float = 1.0
+    grade_basis: str | None = None
+    domain_recovery: dict = field(default_factory=dict)
     density: float = 1.0
     processing_cost_per_tonne: float = 0.0
     selling_cost_per_tonne: float = 0.0
@@ -136,6 +140,9 @@ class EconomicsConfig:
     operations in dollars per cubic metre. They are summed, so use
     whichever your study uses and leave the other at zero.
     """
+    currency: str = "USD"
+    capex: float = 0.0
+    mining_mode: str = "selective"      # "selective" | "total_mining"
     grade_basis: str = "mass_percent"
     mining_recovery: float = 1.0
     dilution: float = 0.0
@@ -153,6 +160,7 @@ class EconomicsConfig:
 
     processing_cost_per_tonne: float = 0.0
     processing_cost_per_volume: float = 0.0
+    domain_processing_cost_per_tonne: dict = field(default_factory=dict)
 
     products: list = field(default_factory=list)
 
@@ -178,6 +186,7 @@ class SlopeConfig:
     overall_angle_deg: float = 45.0
     max_bench_levels: int | None = None
     domain_angles: dict = field(default_factory=dict)
+    sector_angles: list = field(default_factory=list)
 
 
 @dataclass
@@ -245,6 +254,7 @@ class ScheduleConfig:
     basis: str = "tonnes"          # tonnes | volume
     discount_rate: float = 0.10
     max_periods: int = 100
+    lom_limit_periods: int | None = None   # optional permit / IUP horizon cap: stops scheduling cleanly after N periods
     include_worst_case: bool = True
 
 
@@ -428,18 +438,47 @@ class ProjectConfig:
         if not 0 <= e.royalty_rate < 1:
             raise ValueError("economics.royalty_rate must be in [0, 1)")
 
+        if not str(e.currency).strip():
+            raise ValueError("economics.currency must be a non-empty currency code")
+        if e.capex < 0:
+            raise ValueError("economics.capex must be >= 0")
+        if e.mining_mode not in ("selective", "total_mining"):
+            raise ValueError("economics.mining_mode must be 'selective' or 'total_mining'")
+        for dom, cost in (e.domain_processing_cost_per_tonne or {}).items():
+            if float(cost) < 0:
+                raise ValueError(f"economics.domain_processing_cost_per_tonne[{dom!r}] must be >= 0")
+
         for p in e.products:
+            p_basis = p.grade_basis or e.grade_basis
+            if p_basis not in GRADE_DIVISOR:
+                raise ValueError(f"product {p.name}: grade_basis must be one of {list(GRADE_DIVISOR)}, got {p_basis!r}")
             if p.price_unit not in UNITS_PER_TONNE:
                 raise ValueError(f"product {p.name}: price_unit must be one of {list(UNITS_PER_TONNE)}")
             if not 0 < p.plant_recovery <= 1:
                 raise ValueError(f"product {p.name}: plant_recovery must be in (0, 1]")
+            if not 0 < p.washing_recovery <= 1:
+                raise ValueError(f"product {p.name}: washing_recovery must be in (0, 1]")
+            for dom, rec in (p.domain_recovery or {}).items():
+                if not 0 < float(rec) <= 1:
+                    raise ValueError(f"product {p.name}: domain_recovery[{dom!r}] must be in (0, 1]")
             if p.price <= 0:
                 raise ValueError(f"product {p.name}: price must be > 0")
-            if e.grade_basis in VOLUME_BASES and p.density <= 0:
+            if p_basis in VOLUME_BASES and p.density <= 0:
                 raise ValueError(f"product {p.name}: density must be > 0 for a volume-basis grade")
 
         if not 0 < self.slope.overall_angle_deg < 90:
             raise ValueError("slope.overall_angle_deg must be in (0, 90)")
+        for dom, ang in (self.slope.domain_angles or {}).items():
+            if not 0 < float(ang) < 90:
+                raise ValueError(f"slope.domain_angles[{dom!r}] must be in (0, 90)")
+        for sec in self.slope.sector_angles or []:
+            if not isinstance(sec, dict):
+                raise ValueError("slope.sector_angles entries must be mappings with azimuth_from, azimuth_to, angle_deg")
+            az_f = float(sec.get("azimuth_from", -1))
+            az_t = float(sec.get("azimuth_to", -1))
+            ang = float(sec.get("angle_deg", -1))
+            if not (0.0 <= az_f < 360.0 and 0.0 < az_t <= 360.0 and 0.0 < ang < 90.0):
+                raise ValueError("slope.sector_angles requires 0 <= azimuth_from < 360, 0 < azimuth_to <= 360, and 0 < angle_deg < 90")
         if self.slope.max_bench_levels is not None and self.slope.max_bench_levels < 1:
             raise ValueError("slope.max_bench_levels must be >= 1")
         if not self.shells.revenue_factors:
@@ -458,6 +497,8 @@ class ProjectConfig:
                 raise ValueError("schedule.basis must be 'tonnes' or 'volume'")
             if not 0 <= self.schedule.discount_rate < 1:
                 raise ValueError("schedule.discount_rate must be in [0, 1)")
+            if self.schedule.lom_limit_periods is not None and self.schedule.lom_limit_periods < 1:
+                raise ValueError("schedule.lom_limit_periods must be >= 1")
         d = self.design
         if d.enabled:
             if d.bench_height <= 0 or d.cell <= 0 or not 0 < d.bench_face_angle_deg < 90:

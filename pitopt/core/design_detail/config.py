@@ -161,6 +161,7 @@ class RampConfig:
     entry_azimuth_deg: float | None = None
     switchbacks: int | None = None      # switchback only: how many times the road reverses
     hairpin_radius_m: float | None = None
+    multi_part: str = "strict"          # strict | primary_lobe
 
 
 @dataclass
@@ -204,13 +205,17 @@ class DesignDetailConfig:
               outside the optimisation — a lease boundary, a river, plant
               infrastructure — and accept that the floor, and the ore in
               it, is what gives way.
+      shell   each bench's toe honours at least the shell's own footprint at
+              that elevation, while still stepping outward from the bench
+              below by the catch berm, so the design never overhangs and
+              still captures mid-elevation shell bulges.
 
     `blend_deg` is the azimuth band either side of a sector boundary over
     which the two sectors' offsets are mixed linearly, so a change of
     geotechnical domain does not appear as a step in the wall.
     """
     enabled: bool = False
-    anchor: str = "floor"               # floor | crest
+    anchor: str = "floor"               # floor | crest | shell
     source: str = "final_shell"         # final_shell | pushback
     berm_every_n_benches: int = 1
     join_style: str = "round"           # round | mitre
@@ -237,15 +242,15 @@ class DesignDetailConfig:
         self.sectors = [SectorConfig(**s) if isinstance(s, dict) else s for s in self.sectors]
 
 
-def validate_detail(t: DesignDetailConfig, bench_height: float) -> None:
+def validate_detail(t: DesignDetailConfig, bench_height: float, *, require_ramp_ready: bool = True) -> None:
     """Everything the detailed design needs before it draws a bench.
 
     A parameter it cannot defend is refused here rather than
     substituted, because a berm invented from a missing coefficient
     looks exactly like a berm from the geotechnical report once it is
     in a drawing."""
-    if t.anchor not in ("floor", "crest"):
-        raise ValueError("design.detail.anchor must be 'floor' or 'crest'")
+    if t.anchor not in ("floor", "crest", "shell"):
+        raise ValueError("design.detail.anchor must be 'floor', 'crest' or 'shell'")
     if t.source == "pushback":
         raise ValueError("design.detail.source 'pushback' is not implemented yet; use 'final_shell'")
     if t.source != "final_shell":
@@ -310,7 +315,7 @@ def validate_detail(t: DesignDetailConfig, bench_height: float) -> None:
     if r.enabled:
         if r.pattern not in ("spiral", "switchback"):
             raise ValueError("design.detail.ramp.pattern must be 'spiral' or 'switchback'")
-        if r.width_m is None and r.truck_width_m is None:
+        if require_ramp_ready and r.width_m is None and r.truck_width_m is None:
             raise ValueError(
                 "design.detail.ramp needs width_m, or truck_width_m to size it from the fleet"
             )
@@ -331,16 +336,26 @@ def validate_detail(t: DesignDetailConfig, bench_height: float) -> None:
             )
         if r.direction not in ("clockwise", "anticlockwise"):
             raise ValueError("design.detail.ramp.direction must be 'clockwise' or 'anticlockwise'")
+        if r.multi_part not in ("strict", "primary_lobe"):
+            raise ValueError("design.detail.ramp.multi_part must be 'strict' or 'primary_lobe'")
         if r.entry_azimuth_deg is not None and not 0 <= r.entry_azimuth_deg < 360:
             raise ValueError("design.detail.ramp.entry_azimuth_deg must be in [0, 360)")
         if r.pattern == "switchback":
-            if r.switchbacks is None or r.switchbacks < 1:
+            if r.switchbacks is not None and r.switchbacks < 1:
                 raise ValueError("design.detail.ramp: a switchback needs switchbacks >= 1 (how many times it reverses)")
-            if r.hairpin_radius_m is None or r.hairpin_radius_m <= 0:
+            if r.hairpin_radius_m is not None and r.hairpin_radius_m <= 0:
                 raise ValueError(
                     "design.detail.ramp: a switchback needs hairpin_radius_m from the truck's turning circle; "
                     "there is no default to assume"
                 )
+            if require_ramp_ready:
+                if r.switchbacks is None:
+                    raise ValueError("design.detail.ramp: a switchback needs switchbacks >= 1 (how many times it reverses)")
+                if r.hairpin_radius_m is None:
+                    raise ValueError(
+                        "design.detail.ramp: a switchback needs hairpin_radius_m from the truck's turning circle; "
+                        "there is no default to assume"
+                    )
 
     g = t.grade_classes
     if g.breaks or g.names:

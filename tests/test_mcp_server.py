@@ -218,3 +218,81 @@ def test_import_compatibility_v1_and_v2(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
     reloaded_v1 = importlib.reload(mcp_server)
     assert isinstance(reloaded_v1.mcp, FakeServer)
+
+
+def test_mcp_multiproduct_validation_density_cutoff_and_reserve_tools(tmp_path):
+    """WP-37: validate_loaded_project must pass economics to load_block_model (multi-product without grade_col),
+    load_project must use block_model.density in marginal_cutoff_grades, and reserve/GeoSuite tools must work."""
+    import yaml
+
+    proj = tmp_path / "poly"
+    proj.mkdir()
+    csv_path = proj / "geosuite_poly.csv"
+    csv_path.write_text(
+        "# GeoSuite Resource Export\n"
+        "# CRS: EPSG:32748 | Vertical Datum: MSL\n"
+        "X,Y,Z,CU_PCT,AU_GPT,CLS\n"
+        "0,0,0,1.2,1.5,TERUKUR\n"
+        "10,0,0,0.9,0.8,TERTUNJUK\n"
+        "0,10,0,0.1,0.1,TEREKA\n",
+        encoding="utf-8",
+    )
+    yml = proj / "project.yaml"
+    yml.write_text(
+        yaml.safe_dump(
+            {
+                "project": {"name": "poly"},
+                "block_model": {
+                    "path": "geosuite_poly.csv",
+                    "x_col": "X",
+                    "y_col": "Y",
+                    "z_col": "Z",
+                    "class_col": "CLS",
+                    "dx": 10.0,
+                    "dy": 10.0,
+                    "dz": 5.0,
+                    "density": 2.6,
+                },
+                "economics": {
+                    "grade_basis": "mass_percent",
+                    "mining_cost_per_tonne": 2.5,
+                    "processing_cost_per_tonne": 12.0,
+                    "products": [
+                        {"name": "CU", "grade_col": "CU_PCT", "grade_basis": "mass_percent", "price": 9000.0, "plant_recovery": 0.88},
+                        {"name": "AU", "grade_col": "AU_GPT", "grade_basis": "gpt", "price": 2200.0, "price_unit": "oz", "plant_recovery": 0.90},
+                    ],
+                },
+                "slope": {"overall_angle_deg": 45.0},
+                "design": {"enabled": False},
+                "shells": {"revenue_factors": [0.8, 1.0]},
+                "schedule": {"enabled": True, "ore_capacity": 5000.0, "basis": "tonnes", "discount_rate": 0.10},
+                "output": {"directory": str(tmp_path / "out"), "write_dxf": False, "write_excel": False, "write_pdf": False, "write_plot": False, "write_3d": False},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cmds = PitOptCommands()
+    loaded_txt = cmds.load_project(str(yml))
+    # Cutoff must be computed at density=2.6 (NOT density=1.0!)
+    from pitopt.core.economics import marginal_cutoff_grades
+
+    expected_cu = marginal_cutoff_grades(cmds.session.config.economics, 1.0, 2.6)["CU"]
+    assert f"{expected_cu:.4f}" in loaded_txt or str(round(expected_cu, 6))[:6] in loaded_txt
+
+    # Multi-product project with grade_col=None must validate cleanly!
+    val_txt = cmds.validate_loaded_project()
+    assert "Validated 'poly'" in val_txt
+
+    # set_reserve_filter with atomic rollback on bad unestimated_action
+    assert "include_classes" in cmds.set_reserve_filter(include_classes=["TERUKUR", "TERTUNJUK"])
+    with pytest.raises(ValueError):
+        cmds.set_reserve_filter(unestimated_action="invalid_mode")
+    assert cmds.session.config.block_model.include_classes == ["TERUKUR", "TERTUNJUK"]
+
+    cmds.run_pit_optimization()
+    stmt_txt = cmds.get_reserve_statement()
+    assert "Proved" in stmt_txt and "Probable" in stmt_txt
+
+    handoff_txt = cmds.import_geosuite_resource_csv(str(csv_path), "handoff_check")
+    assert "EPSG:32748" in handoff_txt and "MSL" in handoff_txt
+

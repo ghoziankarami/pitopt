@@ -132,10 +132,17 @@ def load_block_model(cfg: BlockModelConfig, econ: EconomicsConfig | None = None)
         else pd.Series(False, index=df.index)
     )
     unestimated_count = int(sentinel_mask.sum())
+    subsurface_dropped = 0
     if cfg.unestimated_action == "drop" and unestimated_count:
-        df = df.loc[~sentinel_mask].copy()
-        if df.empty:
+        kept_df = df.loc[~sentinel_mask]
+        if kept_df.empty:
             raise ValueError("Block model contains no data rows after filtering unestimated (-999) blocks.")
+        max_z_by_xy = kept_df.groupby(["x", "y"])["z"].max()
+        dropped_df = df.loc[sentinel_mask, ["x", "y", "z"]].merge(
+            max_z_by_xy.rename("_max_z"), on=["x", "y"], how="inner"
+        )
+        subsurface_dropped = int((dropped_df["z"] <= dropped_df["_max_z"]).sum())
+        df = kept_df.copy()
     elif cfg.unestimated_action == "zero_waste" and unestimated_count:
         for column in grade_columns:
             df.loc[df[column] <= -999, column] = 0.0
@@ -184,6 +191,7 @@ def load_block_model(cfg: BlockModelConfig, econ: EconomicsConfig | None = None)
         out.attrs["classes_as_waste"] = classes_as_waste
     if cfg.unestimated_action == "drop":
         out.attrs["unestimated_dropped"] = unestimated_count
+        out.attrs["unestimated_dropped_subsurface"] = subsurface_dropped
     elif cfg.unestimated_action == "zero_waste":
         out.attrs["unestimated_zeroed"] = unestimated_count
     return out

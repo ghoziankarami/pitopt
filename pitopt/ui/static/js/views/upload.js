@@ -15,7 +15,7 @@ const fresh = () => ({
   eco: { grade_basis: "mass_percent", mining_recovery: 1, dilution: 0, royalty_rate: 0, mining_cost_per_tonne: "", processing_cost_per_tonne: 0 },
   products: [{ name: "", grade_col: "", price: "", price_unit: "t", plant_recovery: 1, processing_cost_per_tonne: 0, selling_cost_per_tonne: 0, density: "" }],
   rb: { target: { dx: "", dy: "", dz: "" }, parent: { dx: "", dy: "", dz: "" }, grades: [], strip: false, busy: false, err: null, result: null },
-  crs: "", vertical_datum: "", volume_col: "", slope_angle: 45, capacity: "", periods: "", discount_rate: 0.1, bench_height: "", bench_face_angle: 65, touched: new Set(),
+  crs: "", vertical_datum: "", volume_col: "", unestimated_action: "reject", slope_angle: 45, capacity: "", total_capacity: "", periods: "", discount_rate: 0.1, bench_height: "", bench_face_angle: 65, ramp_truck_width: 6.5, touched: new Set(),
   ram: null, ramBusy: false, quickProject: null,
 });
 let w = fresh();
@@ -62,7 +62,8 @@ async function acceptBlock(res) {
   const info = res.inspect;
   if (info.kind === "surface" || info.kind === "surface_csv") { w.error = "Berkas ini terlihat seperti topografi, bukan model blok. Unggah di kotak Topografi."; return; }
   w.block = { file: res.file, info };
-  w.crs = ""; w.vertical_datum = "";
+  w.crs = info.crs || "";
+  w.vertical_datum = info.vertical_datum || "";
   w.map = { x_col: info.guess?.x || "", y_col: info.guess?.y || "", z_col: info.guess?.z || "", density_col: info.guess?.density || "", domain_col: info.guess?.domain || "", class_col: info.guess?.class || "", dx_col: info.guess?.dx || "", dy_col: info.guess?.dy || "", dz_col: info.guess?.dz || "" };
   w.size = { dx: info.spacing?.x || "", dy: info.spacing?.y || "", dz: info.spacing?.z || "" };
   w.bench_height = info.spacing?.z || "";
@@ -214,6 +215,13 @@ function renderQuick() {
           <button class="btn" data-act="qUseSample" ${S.projects.length ? "" : "disabled"}>Muat sampel</button>
         </div>
       </div>
+      <div class="fld" style="margin-top:10px">
+        <label>Orebit Datasets (satu klik, verifikasi SHA-256)</label>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn" data-act="qImportOrebit" data-v="openpit_gold" ${w.busy ? "disabled" : ""}>Emas Open-Pit (Au-Ag)</button>
+          <button class="btn" data-act="qImportOrebit" data-v="openpit_nickel" ${w.busy ? "disabled" : ""}>Nikel Laterit (Ni-Co)</button>
+        </div>
+      </div>
       <div class="drops" style="margin-top:12px">
         ${drop("block", "Unggah model blok CSV", "CSV (pusat blok, satu baris per blok)", b && `${b.file} · ${fmtInt(i.rows)} blok`)}
         ${drop("surface", "Topografi (opsional)", "DXF atau CSV XYZ", w.surface && `${w.surface.file}`)}
@@ -232,7 +240,7 @@ export function render() {
     <div class="card demo-own-data"><span class="tagc info">${t("WEB WORKSPACE")}</span><h2>${t("Gunakan model blok Anda sendiri")}</h2>
       <p>${t("Workspace web ini memakai dataset studi kasus yang sudah dihitung. Unggah data dan optimasi pit baru dijalankan di aplikasi desktop lokal, sehingga block model dan DXF Anda tetap di komputer Anda. Hasil desain wajib ditinjau Competent Person sesuai standar industri.")}</p>
       <ul class="demo-gets"><li>${t("Unggah model blok CSV dan topografi DXF Anda sendiri")}</li><li>${t("Jalankan optimasi pit penuh: shell RAF, pit by pit, pushback, jadwal, sensitivitas")}</li><li>${t("Ekspor Excel, PDF, DXF dan viewer 3D")}</li><li>${t("Gratis dan open source (AGPL) — data tidak pernah meninggalkan komputer Anda")}</li></ul>
-      <div class="demo-actions"><a class="btn primary" href="${esc(S.demoRepoUrl)}/blob/main/docs/INSTALLATION.md" target="_blank" rel="noopener noreferrer">${t("Panduan instalasi lokal →")}</a><a class="btn" href="${esc(S.demoRepoUrl)}" target="_blank" rel="noopener noreferrer">★ ${t("Star di GitHub")}</a></div>
+      <div class="demo-actions"><a class="btn primary" href="${esc(S.demoRepoUrl)}/blob/main/docs/INSTALLATION.md" target="_blank" rel="noopener noreferrer">${t("Panduan instalasi lokal →")}</a><a class="btn" href="${esc(S.demoRepoUrl)}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">★</span> ${t("Star di GitHub")}</a></div>
       <div class="note demo-install"><b>${t("Mulai cepat · Windows, macOS, Linux (Python 3.10+)")}</b><pre class="demo-install-code">git clone ${esc(S.demoRepoUrl)}.git\ncd pitopt\nPitOpt.bat            # Windows\nbash PitOpt.command   # macOS\nbash scripts/start_ui.sh  # Linux</pre><span class="small">${t("Instalasi pertama beberapa menit; dataset studi kasus sudah dijalankan saat aplikasi terbuka. Panduan lengkap ada di panduan instalasi lokal.")}</span></div>
     </div>
     <div class="card demo-own-data"><h2>${t("Coba workflow data sampel di sini")}</h2><p>${t("Pilih salah satu project sintetis dari menu project. Di Desain Detail, Anda bisa mengubah parameter bench, sektor, dan ramp, lalu generate ulang desain. Perubahan hanya disimpan sementara di memori demo ini; upload data dan optimasi pit strategis baru perlu dijalankan secara lokal.")}</p><a class="btn" href="#/d-generate">${t("Buka Desain Detail →")}</a></div>
@@ -255,6 +263,7 @@ export function render() {
       ${fld("Densitas", sel("map.density_col", numeric, w.map.density_col, "seragam (isi angka)"))}
       ${w.map.density_col ? "" : fld("Densitas seragam <span class='muted xs'>t/m³</span>", num("density", w.density))}
       ${fld("Domain / litologi", sel("map.domain_col", cols, w.map.domain_col))}${fld("Kelas sumberdaya", sel("map.class_col", cols, w.map.class_col))}
+      ${fld("Kolom volume parsial (opsional)", sel("volume_col", numeric, w.volume_col))}${fld("Blok belum terestimasi (-999)", sel("unestimated_action", ["reject", "zero_waste", "drop"], w.unestimated_action, null), "zero_waste disarankan untuk batuan samping bawah permukaan.")}
       ${["dx", "dy", "dz"].map((k) => w.map[`${k}_col`] ? fld(`Ukuran ${k}`, sel(`map.${k}_col`, numeric, w.map[`${k}_col`], "seragam")) : fld(`Ukuran ${k} <span class='muted xs'>m</span>`, `${num(`size.${k}`, w.size[k])}`, i.spacing?.[k[1]] ? `Terdeteksi dari jarak antar-pusat: ${fmt(i.spacing[k[1]], 2)} m` : "")).join("")}
     </div>
     ${w.uniques.class_col ? `<div class="fld" style="margin-top:14px"><label>Kelas yang boleh diproses (bijih)</label><div class="row" style="flex-wrap:wrap;gap:12px">${w.uniques.class_col.values.map((u) => `<label class="chk"><input type="checkbox" data-on="wlist" data-list="include_classes" data-v="${esc(u.value)}" ${w.include_classes.includes(u.value) ? "checked" : ""}> ${esc(u.value)} <span class="muted xs">${fmtInt(u.count)}</span></label>`).join("")}</div><div class="hint">Kelas lain tetap digali bila di dalam pit, tanpa pendapatan. Kosong = semua kelas.</div></div>` : ""}
@@ -291,7 +300,7 @@ export function render() {
     <h3 style="margin:18px 0 8px;font-size:13px">Geoteknik, jadwal</h3>
     <div class="pgrid">${fld("Sudut lereng overall <span class='muted xs'>°</span>", num("slope_angle", w.slope_angle), "Ganti dengan angka studi geoteknik.")}
       ${fld("Tinggi bench <span class='muted xs'>m</span>", num("bench_height", w.bench_height))}${fld("Sudut muka bench <span class='muted xs'>°</span>", num("bench_face_angle", w.bench_face_angle))}
-      ${fld("Kapasitas umpan <span class='muted xs'>t/periode</span>", num("capacity", w.capacity), "Isi ini <b>atau</b> umur tambang; salah satu wajib untuk jadwal.")}${fld("Umur tambang <span class='muted xs'>periode</span>", num("periods", w.periods), "Kapasitas mengikuti umur yang Anda tetapkan.")}${fld("Diskonto <span class='muted xs'>0–1</span>", num("discount_rate", w.discount_rate))}</div></div>` : "";
+      ${fld("Kapasitas umpan <span class='muted xs'>t/periode</span>", num("capacity", w.capacity), "Isi ini <b>atau</b> umur tambang; salah satu wajib untuk jadwal.")}${fld("Batas gali total <span class='muted xs'>t/periode (opsional)</span>", num("total_capacity", w.total_capacity))}${fld("Umur tambang <span class='muted xs'>periode</span>", num("periods", w.periods), "Kapasitas mengikuti umur yang Anda tetapkan.")}${fld("Diskonto <span class='muted xs'>0–1</span>", num("discount_rate", w.discount_rate))}${fld("Lebar truk ramp <span class='muted xs'>m (Desain Detail)</span>", num("ramp_truck_width", w.ramp_truck_width), "Dipakai saat Generate desain ramp.")}</div></div>` : "";
 
   const ready = b && (w.block.info.regular !== false || w.rb.result) && w.map.x_col && w.map.y_col && w.map.z_col && slug() && (w.capacity || w.periods) && w.eco.mining_cost_per_tonne !== "" && w.products.every((p) => p.name && p.grade_col && p.price);
   return `<div class="page">${pageHead("Proyek baru dari data Anda", "unggah model blok (dan topografi), petakan kolom, isi ekonomi", modeTabs)}
@@ -339,19 +348,38 @@ function setPath(path, value) {
 
 function buildSpec() {
   const m = w.map, size = w.size;
-  const block_model = { crs: w.crs || null, vertical_datum: w.vertical_datum || null, volume_col: w.volume_col || null, file: w.block.file, x_col: m.x_col, y_col: m.y_col, z_col: m.z_col, domain_col: m.domain_col || null, class_col: m.class_col || null, density_col: m.density_col || null, density: w.density, include_classes: w.include_classes, ore_domains: w.ore_domains };
+  const block_model = { crs: w.crs || null, vertical_datum: w.vertical_datum || null, volume_col: w.volume_col || null, unestimated_action: w.unestimated_action || "reject", file: w.block.file, x_col: m.x_col, y_col: m.y_col, z_col: m.z_col, domain_col: m.domain_col || null, class_col: m.class_col || null, density_col: m.density_col || null, density: w.density, include_classes: w.include_classes, ore_domains: w.ore_domains };
   for (const k of ["dx", "dy", "dz"]) { if (m[`${k}_col`]) block_model[`${k}_col`] = m[`${k}_col`]; else block_model[k] = size[k]; }
   return {
     title: w.title, slug: slug(), block_model,
     economics: { ...w.eco, products: w.products.map((p) => ({ ...p, density: p.density || undefined })) },
     surface: w.surface ? { file: w.surface.file, format: w.surface.format, ...(w.surface.map || {}) } : null,
-    slope_angle: w.slope_angle, capacity: w.capacity || null, periods: w.periods || null,
-    discount_rate: w.discount_rate, bench_height: w.bench_height, bench_face_angle: w.bench_face_angle, touched: [...w.touched],
+    slope_angle: w.slope_angle, capacity: w.capacity || null, total_capacity: w.total_capacity || null, periods: w.periods || null,
+    discount_rate: w.discount_rate, bench_height: w.bench_height, bench_face_angle: w.bench_face_angle, ramp_truck_width: w.ramp_truck_width || null, touched: [...w.touched],
   };
 }
 
 A.wMode = (el) => { w.mode = el.dataset.v; notify(); };
 A.qSamplePick = (el) => { w.sampleSource = el.value; };
+A.qImportOrebit = async (el) => {
+  const dsId = el.dataset.v;
+  if (!dsId) return;
+  w.busy = true; w.error = null; notify();
+  try {
+    const res = await api("/api/datasets/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: dsId }),
+    });
+    await loadProjects2();
+    await select(res.project, res.scenario);
+    w.busy = false;
+    toast(`Dataset ${res.title} siap dipakai.`);
+    location.hash = "#/ringkasan";
+  } catch (e) {
+    w.busy = false; w.error = e.message; notify();
+  }
+};
 A.qUseSample = async () => {
   const src = w.sampleSource || document.getElementById("q-sample")?.value || S.projects[0]?.id;
   if (!src) return toast("Pilih dataset contoh dulu.");

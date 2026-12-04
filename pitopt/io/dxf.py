@@ -4,15 +4,10 @@
 DXF surface I/O — the interchange format survey and mine design actually
 use, so topography comes in as DXF and the pit shell goes back out as DXF.
 
-Reading is deliberately permissive about entity type. A "surface" DXF in
-practice is any of: a triangulated mesh (3DFACE / polyface POLYLINE /
-MESH), contour or breakline strings (3D POLYLINE, 2D POLYLINE whose one
-elevation sits in its header, LWPOLYLINE with elevation, LINE, SPLINE),
-or a bare point cloud (POINT) — in model space or wrapped in a block
-reference, as survey often delivers it. All of them reduce to XYZ points,
-which is all the optimiser needs — it only ever asks "is this block
-centroid above or below ground?". tests/test_dxf_topography.py writes
-each form from one known surface and checks it reads back.
+Face-based surfaces keep their supplied triangle topology. A surface without
+faces (contours, breaklines, or points) uses point-cloud interpolation as a
+fallback. Both paths handle geometry in model space or wrapped in a block
+reference, as survey often delivers it.
 
 Writing produces 3DFACE triangles, which every mine-planning and CAD
 package reads without negotiation.
@@ -23,7 +18,9 @@ from typing import Callable
 
 import ezdxf
 import numpy as np
+from matplotlib.tri import LinearTriInterpolator, Triangulation
 from scipy.interpolate import griddata
+from scipy.spatial import Delaunay, cKDTree
 
 SURFACE_TYPES = ("3DFACE", "MESH", "POLYLINE", "LWPOLYLINE", "POINT", "LINE", "SPLINE")
 
@@ -99,7 +96,105 @@ def elevation_from_points(points: np.ndarray) -> Callable[[np.ndarray, np.ndarra
 
 
 def read_surface(path: str) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
-    return elevation_from_points(read_surface_points(path))
+    doc = ezdxf.readfile(path)
+    vertices: list[tuple[float, float, float]] = []
+    faces: list[list[tuple[float, float, float]]] = []
+
+    def add_face(points, source: str) -> None:
+        polygon = [tuple(map(float, tuple(point)[:3])) for point in points]
+        if not np.isfinite(polygon).all():
+            raise ValueError(f"Invalid surface face in {path} ({source}): non-finite vertex coordinate.")
+        polygon = [point for i, point in enumerate(polygon) if i == 0 or point != polygon[i - 1]]
+        if len(polygon) > 1 and polygon[0] == polygon[-1]:
+            polygon.pop()
+        if len(polygon) < 3:
+            raise ValueError(f"Invalid surface face in {path} ({source}): fewer than three distinct vertices.")
+        if len(polygon) > 4:
+            raise ValueError(f"Unsupported surface face in {path} ({source}): only triangles and planar quads are supported.")
+        if len(polygon) == 4:
+            xyz = np.asarray(polygon)
+            normal = np.cross(xyz[1] - xyz[0], xyz[2] - xyz[0])
+            scale = max(float(np.linalg.norm(xyz[1:] - xyz[0], axis=1).max()), 1.0)
+            if np.linalg.norm(normal) <= 1e-12 * scale * scale or abs(np.dot(xyz[3] - xyz[0], normal)) > 1e-8 * scale * np.linalg.norm(normal):
+                raise ValueError(f"Ambiguous non-planar surface quad in {path} ({source}).")
+            xy = xyz[:, :2]
+            edges = np.roll(xy, -1, axis=0) - xy
+            following = np.roll(edges, -1, axis=0)
+            turns = edges[:, 0] * following[:, 1] - edges[:, 1] * following[:, 0]
+            if not (np.all(turns > 0) or np.all(turns < 0)):
+                raise ValueError(f"Invalid non-convex surface quad in {path} ({source}).")
+        faces.append(polygon)
+
+    for entity in _entities(doc.modelspace()):
+        kind = entity.dxftype()
+        if kind == "3DFACE":
+            add_face([getattr(entity.dxf, f"vtx{i}") for i in range(4)], "3DFACE")
+        elif kind == "MESH":
+            mesh_vertices = entity.vertices
+            for face in entity.faces:
+                indexes = [int(i) for i in face]
+                if any(i < 0 or i >= len(mesh_vertices) for i in indexes):
+                    raise ValueError(f"Invalid MESH face in {path}: vertex index out of range.")
+                add_face([mesh_vertices[i] for i in indexes], "MESH")
+        elif kind == "POLYLINE" and entity.is_poly_face_mesh:
+            _, polyface_faces = entity.indexed_faces()
+            for face in polyface_faces:
+                add_face(face.points(), "POLYFACE")
+
+    if not faces:
+        return elevation_from_points(read_surface_points(path))
+
+    point_indices: dict[tuple[float, float, float], int] = {}
+    triangles: list[tuple[int, int, int]] = []
+    for face in faces:
+        indices = []
+        for point in face:
+            if point not in point_indices:
+                point_indices[point] = len(vertices)
+                vertices.append(point)
+            indices.append(point_indices[point])
+        triangles.extend((indices[0], indices[i], indices[i + 1]) for i in range(1, len(indices) - 1))
+
+    points = np.asarray(vertices, dtype=float)
+    elevations_by_xy: dict[tuple[float, float], float] = {}
+    for x, y, z in points:
+        old_z = elevations_by_xy.setdefault((x, y), z)
+        if not np.isclose(old_z, z, rtol=0.0, atol=1e-9):
+            raise ValueError(f"Conflicting surface elevations at XY=({x:g}, {y:g}) in {path}.")
+    triangles_array = np.asarray(triangles, dtype=np.int32)
+    xy = points[:, :2]
+    area2 = np.abs(
+        (xy[triangles_array[:, 1], 0] - xy[triangles_array[:, 0], 0])
+        * (xy[triangles_array[:, 2], 1] - xy[triangles_array[:, 0], 1])
+        - (xy[triangles_array[:, 2], 0] - xy[triangles_array[:, 0], 0])
+        * (xy[triangles_array[:, 1], 1] - xy[triangles_array[:, 0], 1])
+    )
+    if not np.all(area2 > 0):
+        raise ValueError(f"Degenerate surface face in {path}: vertices do not span a non-zero XY area.")
+    try:
+        triangulation = Triangulation(xy[:, 0], xy[:, 1], triangles_array)
+        triangulation.get_trifinder()
+        convex_hull = Delaunay(xy)
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(f"Invalid or overlapping surface triangulation in {path}.") from exc
+    interpolate = LinearTriInterpolator(triangulation, points[:, 2])
+    nearest = cKDTree(xy)
+
+    def elevation(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+        values = np.asarray(np.ma.filled(interpolate(x, y), np.nan), dtype=float)
+        missing = ~np.isfinite(values)
+        if missing.any():
+            missing_points = np.column_stack((x[missing], y[missing]))
+            inside_hull = convex_hull.find_simplex(missing_points) >= 0
+            if inside_hull.any():
+                bad = missing_points[np.flatnonzero(inside_hull)[0]]
+                raise ValueError(f"Topography faces leave an uncovered hole near XY=({bad[0]:g}, {bad[1]:g}) in {path}.")
+            _, indexes = nearest.query(missing_points)
+            values[missing] = points[indexes, 2]
+        return values
+
+    return elevation
 
 
 def read_surface_metadata(path: str) -> dict[str, str]:

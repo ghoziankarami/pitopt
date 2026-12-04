@@ -22,6 +22,7 @@ from ..cancel import CancelToken
 from .angles import SectorOSA, sector_osa
 from .footprint import (
     SmoothingRecord,
+    band_footprint,
     block_diagonal,
     level_footprint,
     shell_level_areas,
@@ -30,11 +31,17 @@ from .footprint import (
     working_width,
     worst_shell_fit,
 )
-from .parameters import SectorGeometry, angle_status, resolve_sectors
+from .parameters import (
+    SectorGeometry,
+    angle_status,
+    inter_ramp_angle_deg,
+    resolve_sectors,
+    stratify_sectors_by_elevation,
+)
 from .ramp import Ramp, build_ramp, size_ramp, wall_tables
 from .reconcile import Reconciliation, reconcile
-from .stack import BenchStack, bench_count, build_bench_stack
-from .validate import Validation, validate
+from .stack import BenchStack, bench_count, build_bench_stack, build_shell_constrained_stack
+from .validate import Finding, Validation, validate
 
 
 @dataclass
@@ -110,32 +117,75 @@ def build_design(blocks: pd.DataFrame, in_pit: np.ndarray, cfg: ProjectConfig, r
         blocks=blocks,
         in_pit=in_pit,
     )
-    anchor_level, anchor_rl = (floor_level, floor_rl) if detail.anchor == "floor" else (crest_level, crest_rl)
-    tell("anchor", anchor=detail.anchor, floor_rl=floor_rl, crest_rl=crest_rl)
-    outline, smoothing = smooth_outline(level_footprint(blocks, in_pit, anchor_level), detail.smoothing,
-                                        block_diagonal(blocks))
-    warnings += smoothing.notes
+    h0 = sectors[0].bench_height
+    n_total = bench_count(crest_rl, floor_rl, h0)
+    if cfg.slope.domain_angles and "domain" in blocks.columns:
+        anchor_rl_for_strat = crest_rl if detail.anchor == "crest" else floor_rl
+        sectors, strat_notes = stratify_sectors_by_elevation(
+            sectors, blocks, in_pit, detail.anchor, anchor_rl_for_strat, floor_rl,
+            n_total, design, cfg.slope.overall_angle_deg, cfg.slope.domain_angles,
+        )
+        warnings += strat_notes
+    if detail.anchor == "shell":
+        tell("anchor", anchor=detail.anchor, floor_rl=floor_rl, crest_rl=crest_rl)
+        h = sectors[0].bench_height
+        n = bench_count(crest_rl, floor_rl, h)
+        diag = block_diagonal(blocks)
+        smoothed_footprints = []
+        smoothing_records = []
+        for k in range(n):
+            raw_k = band_footprint(blocks, in_pit, floor_rl + k * h, floor_rl + (k + 1) * h)
+            if k == 0 and raw_k.is_empty:
+                raw_k = level_footprint(blocks, in_pit, floor_level)
+            smooth_k, rec_k = smooth_outline(raw_k, detail.smoothing, diag)
+            smoothed_footprints.append(smooth_k)
+            smoothing_records.append(rec_k)
+            warnings += rec_k.notes
+        smoothing = smoothing_records[0]
+        tell("benches", total=n)
 
-    n = bench_count(crest_rl, floor_rl, sectors[0].bench_height)
-    tell("benches", total=n)
+        def bench_done(bench, done):
+            if progress is not None:
+                progress("bench_done", {"bench": bench, "done": done, "total": n})
 
-    def bench_done(bench, done):
-        if progress is not None:
-            progress("bench_done", {"bench": bench, "done": done, "total": n})
+        plain = build_shell_constrained_stack(
+            smoothed_footprints, floor_rl, n, sectors, detail, on_bench=bench_done, cancel=cancel
+        )
+        stack, widened = plain, False
+        if limits.widen_floor_to_min_width:
+            wide, widened = widen_to_min_width(smoothed_footprints[0], limits.min_mining_width_m)
+            if widened:
+                stack = build_shell_constrained_stack(
+                    [wide, *smoothed_footprints[1:]], floor_rl, n, sectors, detail, cancel=cancel
+                )
+                warnings.append(f"the floor was widened to the {limits.min_mining_width_m:g} m minimum mining width")
+    else:
+        anchor_level, anchor_rl = (floor_level, floor_rl) if detail.anchor == "floor" else (crest_level, crest_rl)
+        tell("anchor", anchor=detail.anchor, floor_rl=floor_rl, crest_rl=crest_rl)
+        outline, smoothing = smooth_outline(level_footprint(blocks, in_pit, anchor_level), detail.smoothing,
+                                            block_diagonal(blocks))
+        warnings += smoothing.notes
 
-    plain = build_bench_stack(outline, anchor_rl, n, sectors, detail, on_bench=bench_done, cancel=cancel)
-    stack, widened = plain, False
-    if detail.anchor == "floor" and limits.widen_floor_to_min_width:
-        wide, widened = widen_to_min_width(outline, limits.min_mining_width_m)
-        if widened:
-            stack = build_bench_stack(wide, anchor_rl, n, sectors, detail, cancel=cancel)
-            warnings.append(f"the floor was widened to the {limits.min_mining_width_m:g} m minimum mining width")
+        n = bench_count(crest_rl, floor_rl, sectors[0].bench_height)
+        tell("benches", total=n)
+
+        def bench_done(bench, done):
+            if progress is not None:
+                progress("bench_done", {"bench": bench, "done": done, "total": n})
+
+        plain = build_bench_stack(outline, anchor_rl, n, sectors, detail, on_bench=bench_done, cancel=cancel)
+        stack, widened = plain, False
+        if detail.anchor == "floor" and limits.widen_floor_to_min_width:
+            wide, widened = widen_to_min_width(outline, limits.min_mining_width_m)
+            if widened:
+                stack = build_bench_stack(wide, anchor_rl, n, sectors, detail, cancel=cancel)
+                warnings.append(f"the floor was widened to the {limits.min_mining_width_m:g} m minimum mining width")
     warnings += stack.warnings
 
     angles = [SectorAngle(s.name, s.ira_deg, s.ira_max_deg, angle_status(s.ira_deg, s.ira_max_deg, limits.warn_margin_deg))
               for s in sectors]
 
-    tables = wall_tables(stack)
+    tables = wall_tables(stack, multi_part=detail.ramp.multi_part if detail.ramp.enabled else "strict")
     ramp = None
     if detail.ramp.enabled:
         tell("ramp")
@@ -153,6 +203,28 @@ def build_design(blocks: pd.DataFrame, in_pit: np.ndarray, cfg: ProjectConfig, r
     # far smaller than the shell with no parameter that fixes it.
     fit = worst_shell_fit(stack, shell_level_areas(blocks, in_pit), dz)
     checked = validate(stack, angles, osa, ramp, width, recon, limits, fit)
+    if cfg.slope.domain_angles:
+        if "domain" not in blocks.columns:
+            checked.findings.append(Finding(
+                "ira", "domain geometry", "BLOKIR",
+                "slope.domain_angles is configured, but the block model has no mapped domain column",
+            ))
+        else:
+            for s in sectors:
+                for j in range(1, len(s.bench_berms)):
+                    if j % s.berm_every_n != 0:
+                        continue
+                    step_ira = inter_ramp_angle_deg(s.bench_height, s.face_angle_deg, s.bench_berms[j], s.berm_every_n)
+                    lim_j = s.bench_ira_limits[j]
+                    if step_ira > lim_j + 1e-6:
+                        checked.findings.append(Finding(
+                            "ira",
+                            f"{s.name} (step {j})",
+                            "BLOKIR",
+                            f"inter-ramp angle {step_ira:.1f} deg is over the {lim_j:g} deg domain limit at step {j}",
+                            step_ira,
+                            lim_j,
+                        ))
     warnings += [f.message for f in checked.problems()]
     return DesignDetail(stack, sectors, smoothing, angles, floor_rl, crest_rl, osa, ramp, width, widened, recon, checked,
                         shell_fingerprint(blocks, in_pit), warnings)

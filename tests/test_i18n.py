@@ -72,3 +72,5 @@ def test_all_23_views_and_canvas_strings_are_localized():
     assert 't("Nama skenario wajib diisi.")' in (STATIC / "js/design/ui.js").read_text()
     assert "t(" in (STATIC / "js/views/view3d.js").read_text()
     assert "t(" in (STATIC / "js/design/three.js").read_text()
+    assert 't("Pakai data Anda →")' in app
+    assert "enValues" in (STATIC / "js/i18n.js").read_text()

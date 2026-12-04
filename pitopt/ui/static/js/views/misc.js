@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 import { S, notify, loadCompare, scenarioMeta } from "../store.js";
 import { A } from "../actions.js";
-import { fmt, fmtInt, mUSD, mt, pcts, esc, tr, qs } from "../util.js";
+import { fmt, fmtInt, mUSD, mt, pcts, esc, tr, qs, isDemo, localOnly } from "../util.js";
 import { sensitivity } from "../charts.js";
 import { pageHead, empty, banners } from "./common.js";
 import { startRun } from "../run.js";
@@ -63,8 +63,27 @@ function qa(r) {
 /* ── Jalankan ── */
 function jalankan() {
   const j = S.job, { scenario } = scenarioMeta();
+  const demo = isDemo();
   const logBtn = `<button class="btn" data-act="showLog" ${S.results ? "" : "disabled"}>Log run</button>`;
-  const runBtn = logBtn + `<button class="btn primary" data-act="runCurrent" ${j?.status === "running" ? "disabled" : ""}>Jalankan ${esc(scenario?.name || "")}</button>`;
+  const rawRunBtn = `<button class="btn primary" data-act="runCurrent" ${j?.status === "running" ? "disabled" : ""}>Jalankan ${esc(scenario?.name || "")}</button>`;
+  const runBtn = logBtn + localOnly(rawRunBtn, "Menjalankan optimasi solver hanya tersedia di instalasi lokal.");
+  if (demo && !j) {
+    return `<div class="page">${pageHead("Jalankan", "optimasi, penjadwalan, dan verifikasi", runBtn)}
+      <div class="card demo-run-notice">
+        <div class="row" style="gap:10px;align-items:flex-start">
+          <span class="tagc info"><span aria-hidden="true">🔒</span> LOKAL SAJA</span>
+          <div class="grow">
+            <div style="font-weight:600;margin-bottom:4px">Hasil di demo sudah dihitung sebelumnya</div>
+            <p class="small muted" style="margin:0 0 12px">Solver optimasi tidak dijalankan di web demo publik. Untuk menjalankan ulang dengan parameter atau model blok Anda sendiri, instal PitOpt secara lokal.</p>
+            <div class="row" style="gap:10px;flex-wrap:wrap">
+              ${S.results ? `<span class="small muted">Hasil terakhir: <span class="num">${esc(S.results.meta.run_at || "")}</span>, ${fmt(S.results.meta.elapsed_s, 0)} s.</span>` : ""}
+              <button class="btn sm" data-act="showLog" ${S.results ? "" : "disabled"}>Lihat log run terakhir</button>
+              <a class="btn sm primary" data-go="unggah">Panduan instalasi lokal →</a>
+            </div>
+          </div>
+        </div>
+      </div></div>`;
+  }
   if (!j) return `<div class="page">${pageHead("Jalankan", "optimasi, penjadwalan, dan verifikasi", runBtn)}<div class="card"><div class="empty">Belum ada run di sesi ini. ${S.results ? `<span>Hasil terakhir:</span> <span class="num">${esc(S.results.meta.run_at || "")}</span>, ${fmt(S.results.meta.elapsed_s, 0)} s.` : ""}<br><a data-act="showLog">Lihat log run terakhir</a></div></div></div>`;
   const st = j.stages || [];
   const stepper = st.map((n, i) => `<div class="step ${i < j.stage || j.status === "done" ? "done" : i === j.stage ? (j.status === "error" ? "err" : "cur") : ""}"><i>${i < j.stage || j.status === "done" ? "✓" : i + 1}</i><span>${esc(tr(n))}</span></div>`).join("");
@@ -95,11 +114,15 @@ A.cmpPick = (el) => { el.checked ? ui.pick.add(el.dataset.id) : ui.pick.delete(e
 /* ── Ekspor ── */
 function ekspor(r) {
   const files = r.outputs;
+  const demo = isDemo();
   const size = (b) => (b > 1e6 ? fmt(b / 1e6, 1) + " MB" : fmt(b / 1e3, 0) + " kB");
-  const rows = files.map((f) => `<tr><td class="l"><input type="checkbox" aria-label="Pilih" data-act="filePick" data-f="${esc(f.name)}" ${ui.files.has(f.name) ? "checked" : ""}></td><td class="l num">${esc(f.name)}</td><td class="l">${esc(f.kind)}</td><td>${size(f.bytes)}</td><td><a data-act="download" data-file="${esc(f.name)}">Unduh</a></td></tr>`).join("");
-  return `<div class="page">${pageHead("Ekspor", "berkas hasil run", `<button class="btn" data-act="packageSel" ${ui.files.size ? "" : "disabled"}>Paket terpilih (${ui.files.size})</button><button class="btn primary" data-act="package">Paket lengkap (zip)</button>`)}
+  const rows = files.map((f) => `<tr><td class="l"><input type="checkbox" aria-label="Pilih" data-act="filePick" data-f="${esc(f.name)}" ${ui.files.has(f.name) ? "checked" : ""} ${demo ? "disabled" : ""}></td><td class="l num">${esc(f.name)}</td><td class="l">${esc(f.kind)}</td><td>${size(f.bytes)}</td><td><a data-act="download" data-file="${esc(f.name)}">Unduh</a></td></tr>`).join("");
+  const actions = localOnly(`<button class="btn" data-act="packageSel" ${ui.files.size ? "" : "disabled"}>Paket terpilih (${ui.files.size})</button>`, "Mengemas arsip ZIP hanya tersedia di instalasi lokal — gunakan tautan Unduh per berkas di bawah.")
+    + localOnly(`<button class="btn primary" data-act="package">Paket lengkap (zip)</button>`, "Mengemas arsip ZIP lengkap hanya tersedia di instalasi lokal — gunakan tautan Unduh per berkas di bawah.");
+  return `<div class="page">${pageHead("Ekspor", "berkas hasil run", actions)}
+  ${demo ? `<div class="banner warn" style="margin-bottom:16px"><span aria-hidden="true">🔒</span> <b>Unduhan satuan aktif di demo; pembuatan arsip ZIP hanya tersedia di instalasi lokal.</b></div>` : ""}
   <div class="card flat"><div class="table-wrap"><table class="t"><thead><tr><th></th><th class="l">Berkas</th><th class="l">Jenis</th><th>Ukuran</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
   <p class="xs muted">DXF: pit shell &amp; face position per pushback/periode · CSV: blok + shell + pushback + periode · Excel/PDF: laporan · HTML: viewer 3D mandiri.</p></div>`;
 }
 A.filePick = (el) => { el.checked ? ui.files.add(el.dataset.f) : ui.files.delete(el.dataset.f); notify(); };
-A.packageSel = () => { location.href = `/api/package?${qs({ project: S.project, scenario: S.scenario, files: [...ui.files].join(",") })}`; };
+A.packageSel = () => { if (isDemo()) return; location.href = `/api/package?${qs({ project: S.project, scenario: S.scenario, files: [...ui.files].join(",") })}`; };

@@ -31,11 +31,14 @@ EXCLUDED_EXACT = {
     "docs/PR_CREDIBILITY_USABILITY.md",
     "docs/RELEASE_HANDOFF_P1_P6.md",
     "docs/LOCAL_DEPLOYMENT.md",
+    "openpit-dataset-changes.patch",
 }
 EXCLUDED_PREFIXES = (
     "ops/",
+    "projects/bma_mineral_sands/",
     "docs/archive/",
     "docs/handover/",
+    "docs/verification/",
     ".tmp-tier-receipts/",
     "public-release/",
     "Asset Social Media/",

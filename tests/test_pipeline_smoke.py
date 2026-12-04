@@ -278,3 +278,35 @@ def test_cross_platform_memory_detection_returns_positive_bytes() -> None:
     mem = available_memory_bytes()
     assert mem is not None and mem > 100 * 2**20, f"expected positive available RAM bytes on this OS, got {mem}"
 
+
+def test_scipy_dinic_memory_estimate_and_porphyry_precheck(monkeypatch) -> None:
+    import pytest
+
+    from pitopt.core.limits import ModelTooLarge, check_solver_memory, estimate_solver_bytes
+    from pitopt.core.solver import DEFAULT_SOLVER_METHOD
+    from pitopt.ui.onboard import estimate_ram
+
+    monkeypatch.delenv("PITOPT_SKIP_MEMORY_CHECK", raising=False)
+
+    # 1. Legacy estimate_solver_bytes(n, a) without method keeps the 620 B/arc NetworkX estimate
+    assert estimate_solver_bytes(75_696, 5_500_000) == 5_500_000 * 620 + 75_696 * 4_000
+
+    # 2. scipy_dinic fits porphyry-scale (~75.7k blocks / ~5.5M arcs) in 2.0 GB while refusing huge models
+    scipy_need = estimate_solver_bytes(75_696, 5_500_000, method="scipy_dinic")
+    assert 0.9e9 <= scipy_need <= 1.3e9
+    mem_ok = check_solver_memory(75_696, 5_500_000, available=2 * 2**30, method="scipy_dinic")
+    assert mem_ok["need_gb"] == pytest.approx(scipy_need / 1e9)
+    with pytest.raises(ModelTooLarge, match="reblock"):
+        check_solver_memory(75_696, 5_500_000, available=2 * 2**30)
+    with pytest.raises(ModelTooLarge, match="reblock"):
+        check_solver_memory(3_600_000, 3_600_000 * 45, available=9 * 2**30, method="scipy_dinic")
+
+    # 3. porphyry_synthetic pre-check passes on an 8 GB host without PITOPT_SKIP_MEMORY_CHECK=1
+    porphyry_mem = check_solver_memory(
+        75_696, 5_036_832, available=8 * 2**30, method=DEFAULT_SOLVER_METHOD
+    )
+    assert porphyry_mem["need_gb"] < 1.3
+    ram_preview = estimate_ram(75_696, 20.0, 20.0, 15.0, 42.0)
+    assert ram_preview["need_gb"] < 1.3
+
+

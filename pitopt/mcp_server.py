@@ -59,11 +59,12 @@ except ImportError:
                 )
 
 from .config import ProjectConfig
-from .core.economics import marginal_cutoff_grades
+from .core.economics import breakeven_cutoff_grades, marginal_cutoff_grades
 from .core.limits import check_solver_memory
 from .core.precedence import auto_bench_levels, cone_offsets
 from .core.reblock import ReblockSpec, reblock, write_outputs
-from .io.blockmodel import load_block_model
+from .core.reserves import reconciliation_frame, reserve_statement_frame
+from .io.blockmodel import load_block_model, parse_csv_comment_metadata
 from .io.console import format_report, summarise_pit
 from .pipeline import PitResult, clip_to_surface, load_elevation, run
 from .provenance import fingerprint
@@ -90,6 +91,7 @@ class PitOptCommands:
         self.session.config = cfg
         self.session.result = None
         econ = cfg.economics
+        rho = cfg.block_model.density
         return (
             f"Project '{cfg.name}' loaded.\n"
             f"Block model: {cfg.block_model.path}\n"
@@ -97,7 +99,8 @@ class PitOptCommands:
             f"Slope: {cfg.slope.overall_angle_deg} deg, template levels {cfg.slope.max_bench_levels or 'auto'}\n"
             f"Revenue factors: {cfg.shells.revenue_factors}\n"
             f"Products: {', '.join(p.name for p in econ.products)}\n"
-            f"Single-product cutoffs at RF 1.0: {marginal_cutoff_grades(econ, 1.0)}"
+            f"Single-product cutoffs at RF 1.0: {marginal_cutoff_grades(econ, 1.0, rho)}\n"
+            f"Full break-even cutoffs at RF 1.0: {breakeven_cutoff_grades(econ, 1.0, rho)}"
         )
 
     def set_product_price(self, product_name: str, price: float) -> str:
@@ -170,13 +173,15 @@ class PitOptCommands:
             return "No project loaded — call load_project first."
         cfg = self.session.config
         cfg.validate()
-        blocks = clip_to_surface(load_block_model(cfg.block_model), load_elevation(cfg))
+        blocks = clip_to_surface(load_block_model(cfg.block_model, cfg.economics), load_elevation(cfg))
         bm = cfg.block_model
         levels = cfg.slope.max_bench_levels or auto_bench_levels(
             cfg.slope.overall_angle_deg, min(bm.dx, bm.dy), bm.dz
         )
         offsets = cone_offsets(cfg.slope.overall_angle_deg, bm.dx, bm.dy, bm.dz, levels)
-        mem = check_solver_memory(len(blocks), len(blocks) * len(offsets))
+        from .core.solver import DEFAULT_SOLVER_METHOD
+
+        mem = check_solver_memory(len(blocks), len(blocks) * len(offsets), method=DEFAULT_SOLVER_METHOD)
         return (
             f"Validated '{cfg.name}': "
             f"{mem['blocks']} blocks, memory estimate {mem['need_gb']:.2f} GB."
@@ -374,6 +379,85 @@ class PitOptCommands:
 
         return "\n".join(lines)
 
+    def set_reserve_filter(
+        self,
+        include_classes: list[str] | None = None,
+        ore_domains: list[str] | None = None,
+        unestimated_action: str | None = None,
+        downgrade_measured_to_probable: bool | None = None,
+    ) -> str:
+        """Configure JORC/KCMI resource-class and domain filters with atomic staging rollback."""
+        if self.session.config is None:
+            return "No project loaded — call load_project first."
+        staged = copy.deepcopy(self.session.config)
+        bm = staged.block_model
+        if include_classes is not None:
+            bm.include_classes = list(include_classes)
+        if ore_domains is not None:
+            bm.ore_domains = list(ore_domains)
+        if unestimated_action is not None:
+            if unestimated_action not in ("reject", "drop", "zero_waste"):
+                raise ValueError(f"Unsupported unestimated_action {unestimated_action!r}; expected reject, drop, or zero_waste.")
+            bm.unestimated_action = unestimated_action
+        if downgrade_measured_to_probable is not None:
+            bm.downgrade_measured_to_probable = bool(downgrade_measured_to_probable)
+        staged.validate()
+        # Verify block model accepts the staged filter before committing
+        load_block_model(staged.block_model, staged.economics)
+        self.session.config = staged
+        self.session.result = None
+        return (
+            f"Reserve filters updated: include_classes={bm.include_classes}, "
+            f"ore_domains={bm.ore_domains}, unestimated_action={bm.unestimated_action!r}, "
+            f"downgrade_measured_to_probable={bm.downgrade_measured_to_probable}."
+        )
+
+    def get_reserve_statement(self) -> str:
+        """Return the JORC/KCMI Mineral Reserve Statement and Resource-to-Reserve Reconciliation."""
+        if self.session.result is None or self.session.config is None:
+            return "No pit solved yet — call run_pit_optimization first."
+        stmt = self.session.result.reserve_statement
+        if not stmt:
+            return "No reserve statement available on current result."
+        econ = self.session.config.economics
+        rsv_df = reserve_statement_frame(stmt, econ)
+        rec_df = reconciliation_frame(stmt, econ)
+        lines = [
+            f"Mineral Reserve Statement for '{self.session.config.name}':",
+            rsv_df.to_string(index=False),
+            "",
+            "Resource-to-Reserve Conversion Waterfall:",
+            rec_df.to_string(index=False),
+        ]
+        if stmt.get("financial_metrics"):
+            lines.append(f"\nFinancial metrics: {stmt['financial_metrics']}")
+        return "\n".join(lines)
+
+    def import_geosuite_resource_csv(self, csv_path: str, project_name: str, surface_path: str | None = None) -> str:
+        """Inspect a GeoSuite Resource CSV export (including `# CRS:` metadata) for PitOpt handoff."""
+        from pathlib import Path
+
+        from .ui import onboard
+
+        p = Path(csv_path).resolve()
+        info = onboard.inspect_file(p)
+        meta = parse_csv_comment_metadata(p)
+        lines = [
+            f"GeoSuite -> PitOpt handoff inspection for '{project_name}':",
+            f"  Source CSV: {p}",
+            f"  Rows: {info.get('rows')}",
+            f"  CRS: {info.get('crs') or meta.get('crs') or 'unspecified'}",
+            f"  Vertical datum: {info.get('vertical_datum') or meta.get('vertical_datum') or 'unspecified'}",
+            f"  Guessed columns: {info.get('guess')}",
+            f"  Spacing: {info.get('spacing')}",
+        ]
+        if surface_path:
+            s_info = onboard.inspect_file(Path(surface_path).resolve())
+            lines.append(f"  Surface: {surface_path} ({s_info.get('format')}, extent={s_info.get('extent')})")
+        if info.get("warnings"):
+            lines.append("  Warnings: " + "; ".join(info["warnings"]))
+        return "\n".join(lines)
+
 
 commands = PitOptCommands()
 session = commands.session
@@ -512,6 +596,34 @@ def reblock_model(
 def audit_provenance() -> str:
     """Audit parameter provenance (input/terukur/asumsi) and run fingerprint for the loaded project."""
     return commands.audit_provenance()
+
+
+@mcp.tool()
+def set_reserve_filter(
+    include_classes: list[str] | None = None,
+    ore_domains: list[str] | None = None,
+    unestimated_action: str | None = None,
+    downgrade_measured_to_probable: bool | None = None,
+) -> str:
+    """Configure JORC/KCMI resource-class and domain filters before optimisation."""
+    return commands.set_reserve_filter(
+        include_classes=include_classes,
+        ore_domains=ore_domains,
+        unestimated_action=unestimated_action,
+        downgrade_measured_to_probable=downgrade_measured_to_probable,
+    )
+
+
+@mcp.tool()
+def get_reserve_statement() -> str:
+    """Return the JORC/KCMI Mineral Reserve Statement (Proved/Probable) and Resource Reconciliation."""
+    return commands.get_reserve_statement()
+
+
+@mcp.tool()
+def import_geosuite_resource_csv(csv_path: str, project_name: str, surface_path: str | None = None) -> str:
+    """Inspect a GeoSuite Resource CSV export (including # CRS: metadata) for PitOpt handoff."""
+    return commands.import_geosuite_resource_csv(csv_path, project_name, surface_path=surface_path)
 
 
 def main() -> int:

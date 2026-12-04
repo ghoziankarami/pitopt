@@ -107,3 +107,17 @@ def test_python_m_pitopt_ui_help():
     assert "--port" in proc.stdout
     assert "--no-browser" in proc.stdout
     assert "--root" in proc.stdout
+
+
+def test_desktop_packaging_scripts_and_inno_setup_present():
+    app_py = (ROOT / "scripts" / "pitopt_app.py").read_text(encoding="utf-8")
+    build_py = (ROOT / "scripts" / "build_app.py").read_text(encoding="utf-8")
+    iss = (ROOT / "scripts" / "pitopt_installer.iss").read_text(encoding="utf-8")
+    assert "_run_native_window" in app_py
+    assert "httpd.shutdown()" in app_py
+    assert "build_dmg" in build_py
+    assert "hdiutil" in build_py
+    assert "openpit_nickel" in build_py
+    assert "PrivilegesRequired=lowest" in iss
+    assert "PitOpt.exe" in iss
+

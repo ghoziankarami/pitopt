@@ -5,7 +5,7 @@
 import { A } from "../actions.js";
 import { esc, fmt } from "../util.js";
 import { D, changed, ensure, setParam, value } from "../design/core.js";
-import { gate, legend, notice, page, planControls, saveButton } from "../design/ui.js";
+import { gate, legend, notice, page, planControls, saveButton, sessionOnlyBadge } from "../design/ui.js";
 import { paintPlan } from "../design/planview.js";
 import { classColour } from "../design/plan.js";
 
@@ -35,7 +35,7 @@ export function render() {
       <div class="num xs muted">N=${x.berm_every_n} · IRA ${x.ira_max_deg == null ? "—" : `≤ ${fmt(x.ira_max_deg, 1)}°`}</div></div></div></div>`).join("");
   const asum = (st.assumptions || []).length;
   return page("Crest & Sektor", "Langkah 2 dari 5 · crest mengikuti shell PitOpt; bagi dinding menurut azimut dan isi parameter geoteknik tiap sektor.",
-    `${changed() ? `<button class="btn" data-act="dResetDraft">Batalkan perubahan</button>${saveButton()}` : ""}<button class="btn primary" data-act="dGenerate">${D.result ? "Terapkan & regenerasi" : "Generate desain"}</button>`, `
+    `${sessionOnlyBadge()}${changed() ? `<button class="btn" data-act="dResetDraft">Batalkan perubahan</button>${saveButton()}` : ""}<button class="btn primary" data-act="dGenerate">${D.result ? "Terapkan & regenerasi" : "Generate desain"}</button>`, `
   ${notice()}
   ${changed() ? `<div class="banners" style="margin-bottom:16px"><div class="bh"><span class="tagc asumsi">DIUBAH</span><span>${Object.keys(D.draft).length} parameter diubah dan belum digenerate. Nilai ini ditandai <b>ASUMSI</b> sampai Anda mendokumentasikannya, dan tidak menimpa file skenario.</span></div></div>` : ""}
   ${asum ? `<div class="banners" style="border-color:var(--warn-line);background:var(--warn-panel);margin-bottom:16px"><div class="bh"><span class="tagc asumsi">ASUMSI</span><span><b>${asum} parameter</b> belum berdokumen; ikut tercatat di laporan dan blok provenance.</span></div></div>` : ""}

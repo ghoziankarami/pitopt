@@ -161,10 +161,52 @@ def test_public_root_serves_landing_and_demo_serves_workspace(demo):
     landing = conn.getresponse().read().decode()
     conn.request("GET", "/demo")
     workspace = conn.getresponse().read().decode()
+    conn.request("GET", "/static/img/tutorial-marvin.webp")
+    tut_img = conn.getresponse()
+    tut_img_bytes = tut_img.read()
     conn.close()
     assert 'href="/demo"' in landing and "PitOpt" in landing
     assert "<script src=" not in landing and "<link rel=\"stylesheet\" href=\"http" not in landing
+    for cdn in ("cdn.", "unpkg.com", "jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"):
+        assert cdn not in landing, f"Unexpected external CDN reference in landing.html: {cdn}"
     assert "/static/js/app.js" in workspace
+    assert tut_img.status == 200 and len(tut_img_bytes) > 10_000
+
+
+def test_landing_includes_demo_vs_local_matrix_tutorial_and_complete_i18n():
+    import re
+    landing = (Path(__file__).resolve().parents[1] / "pitopt/ui/static/landing.html").read_text(encoding="utf-8")
+
+    # Demo vs Local comparison table & canonical links
+    assert 'id="demo-vs-lokal"' in landing
+    for icon in ("✅", "◐", "🔒"):
+        assert icon in landing, f"Missing {icon} icon in Demo vs Local table"
+    assert "https://github.com/ghoziankarami/pitopt/blob/main/docs/FEATURE-MATRIX.md" in landing
+
+    # MineLib real-data tutorial section & benchmark parity figure
+    assert 'id="tutorial"' in landing
+    assert "https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md" in landing
+    assert "$1,415,655,436" in landing
+    assert "/static/img/tutorial-marvin.webp" in landing
+    assert "SciPy Dinic max-flow" in landing
+    assert "innerHTML" not in landing
+    assert "https://github.com/ghoziankarami/pitopt/releases" in landing
+    assert "orebit.id/?feedback=1" in landing
+
+    # Every data-i18n key must exist and be non-empty in both dict.id and dict.en
+    used_keys = set(re.findall(r'data-i18n="([^"]+)"', landing))
+    assert used_keys, "No data-i18n keys found"
+    id_block = re.search(r"\bid:\s*\{(.*?)\},\s*\n\s*en:\s*\{", landing, re.S)
+    en_block = re.search(r"\ben:\s*\{(.*?)\}\s*\n\s*\};", landing, re.S)
+    assert id_block and en_block, "Could not locate dict.id and dict.en blocks"
+    id_keys = {m.group(1): m.group(2) for m in re.finditer(r'([A-Za-z0-9_]+):"((?:[^"\\]|\\.)*)"', id_block.group(1))}
+    en_keys = {m.group(1): m.group(2) for m in re.finditer(r'([A-Za-z0-9_]+):"((?:[^"\\]|\\.)*)"', en_block.group(1))}
+    missing_id = sorted(used_keys - set(id_keys))
+    missing_en = sorted(used_keys - set(en_keys))
+    assert not missing_id, f"Missing dict.id keys: {missing_id}"
+    assert not missing_en, f"Missing dict.en keys: {missing_en}"
+    assert all(id_keys[k].strip() for k in used_keys)
+    assert all(en_keys[k].strip() for k in used_keys)
 
 
 def test_export_public_release_excludes_internal_agent_files(tmp_path):
@@ -174,7 +216,9 @@ def test_export_public_release_excludes_internal_agent_files(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     for internal in ("AGENTS.md", "CLAUDE.md", "STANDARDS.md", "ops/scripts/agents/wp.py",
-                     "docs/PLAN-pitopt.md", "docs/archive/TASKS-done.md", "docs/handover/HANDOVER-pitopt.md"):
+                     "docs/PLAN-pitopt.md", "docs/archive/TASKS-done.md", "docs/handover/HANDOVER-pitopt.md",
+                     "docs/verification/LOCAL-INSTALL-VERIFY-2026-11.md",
+                     "projects/bma_mineral_sands/project.yaml", "openpit-dataset-changes.patch"):
         assert mod.is_excluded(internal), internal
     assert not mod.is_excluded("README.md") and not mod.is_excluded("docs/INSTALLATION.md")
     assert not mod.is_excluded("pitopt/ui/static/landing.html")
@@ -209,3 +253,54 @@ def test_grids3d_endpoint_is_whole_metres_and_results_omit_grids(tmp_path):
         assert all(v is None or isinstance(v, int) for row in g["topo"] for v in row)
     finally:
         httpd.shutdown()
+
+
+def test_openpit_gold_listed_and_protected_in_demo_mode(tmp_path):
+    repo = Path(__file__).resolve().parents[1]
+    listed = {p["id"]: p for p in App(repo, demo_mode=True).list_projects()}
+    assert "openpit_gold" in listed
+    assert [s["id"] for s in listed["openpit_gold"]["scenarios"]] == ["project", "uniform_detail"]
+
+    proj_dest = tmp_path / "projects" / "openpit_gold"
+    shutil.copytree(repo / "projects" / "openpit_gold", proj_dest, ignore=shutil.ignore_patterns("outputs", "data"))
+    out_dir = proj_dest / "outputs"
+    out_dir.mkdir(parents=True)
+    for result_name in ("openpit_gold_results.json", "openpit_gold_detail_results.json"):
+        (out_dir / result_name).write_text(json.dumps({
+            "meta": {"project": "openpit_gold"},
+            "schedule": {"plan": [{"period": 1}]},
+            "grids3d": {"topo": [[1.0]], "layers": {}},
+        }))
+
+    demo_app = App(tmp_path, demo_mode=True)
+    with pytest.raises(PermissionError):
+        demo_app.rename("openpit_gold", None, "Renamed")
+    with pytest.raises(PermissionError):
+        demo_app.delete("openpit_gold", None, "openpit_gold")
+
+    # Even outside demo mode, upload overwrite against a bundled demo project is forbidden.
+    local_app = App(tmp_path, demo_mode=False)
+    local_srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(local_app))
+    threading.Thread(target=local_srv.serve_forever, daemon=True).start()
+    try:
+        status, _ = post(local_srv.server_port, "sample-data", route="/api/upload?project=openpit_gold&name=block_model.csv")
+        assert status == 403
+    finally:
+        local_srv.shutdown()
+        local_srv.server_close()
+
+    demo_srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(demo_app))
+    threading.Thread(target=demo_srv.serve_forever, daemon=True).start()
+    try:
+        port = demo_srv.server_port
+        for scenario in ("project", "uniform_detail"):
+            status, results = get(port, f"/api/results?project=openpit_gold&scenario={scenario}")
+            assert status == 200
+            assert "grids3d" not in results and results["has_grids3d"] is True
+            run_status, _ = post(port, json.dumps({"project": "openpit_gold", "scenario": scenario}), route="/api/run")
+            assert run_status == 403
+        upload_status, _ = post(port, "sample-data", route="/api/upload?project=openpit_gold&name=block_model.csv")
+        assert upload_status == 403
+    finally:
+        demo_srv.shutdown()
+        demo_srv.server_close()

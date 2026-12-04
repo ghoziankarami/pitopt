@@ -3,7 +3,7 @@
 import { S, notify } from "../store.js";
 import { A } from "../actions.js";
 import { startRun } from "../run.js";
-import { fmt, mUSD, mt, esc, tr } from "../util.js";
+import { fmt, mUSD, mt, esc, tr, isDemo, localOnly } from "../util.js";
 import { pitByPit, pitLegend } from "../charts.js";
 import { pageHead, empty } from "./common.js";
 
@@ -24,8 +24,10 @@ export function render(view) {
   const chart = `<div class="card"><div class="cardhead"><h2>Grafik pit-by-pit</h2><span class="lbl">klik batang mana pun untuk memindahkan pit final</span><span class="grow"></span><span class="num xs muted">kiri: Mt · kanan: jt USD</span></div>
     <p class="howto">Nilai tak terdiskonto memuncak di RF ${fmt(fp.peak_undiscounted?.rf, 2)} — itu definisi, bukan rekomendasi. Pit final diambil dari NPV terdiskonto: shell terkecil yang masih dalam ${fmt(fp.tolerance * 100, 0)}% dari NPV rata-rata maksimum.</p>
     <div class="chart">${pitByPit(pend != null ? rows.map((x) => ({ ...x, final: Math.abs(x.rf - pend) < 1e-9 })) : rows, { w: 1140, h: 460 })}</div>${pitLegend()}</div>`;
+  const demo = isDemo();
+  const rerunBtn = localOnly(`<button class="btn primary" data-act="rerunFinal">Jalankan ulang dengan RF ${fmt(pend, 2)}</button>`, "Menghitung ulang jadwal dan desain dengan RF baru memerlukan instalasi lokal.");
   const pick = pend != null && Math.abs(pend - fp.rf) > 1e-9
-    ? `<div class="card" style="border-color:var(--accent);background:var(--accent-soft)"><div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow small"><b>Pit final akan dipindah ke RF ${fmt(pend, 2)}.</b> Pushback, jadwal, sensitivitas, dan desain harus dihitung ulang untuk pit yang baru.</div><button class="btn" data-act="cancelPick">Batal</button><button class="btn primary" data-act="rerunFinal">Jalankan ulang dengan RF ${fmt(pend, 2)}</button></div></div>` : "";
+    ? `<div class="card" style="border-color:var(--accent);background:var(--accent-soft)"><div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow small"><b>Pit final akan dipindah ke RF ${fmt(pend, 2)}.</b> <span>Pushback, jadwal, sensitivitas, dan desain harus dihitung ulang untuk pit yang baru.</span>${demo ? ` <span>(Pratinjau perbandingan tersedia di memori; menjalankan ulang solver memerlukan instalasi lokal.)</span>` : ""}</div><button class="btn" data-act="cancelPick">Batal</button>${rerunBtn}</div></div>` : "";
   const cards = `<div class="card"><div class="grid g-pitcmp">
     <div><div class="navh" style="padding:0 0 6px">PIT FINAL TERPILIH</div>
       <div><span class="num" style="font-size:32px;font-weight:600">RF ${fmt(chosen.rf, 2)}</span><span class="muted num" style="margin-left:10px">shell ${chosen.shell} dari ${rows.length}</span></div>
@@ -57,6 +59,7 @@ export function mount(root) {
 A.pickFinal = (el) => { S.pendingFinal = parseFloat(el.dataset.rf); notify(); };
 A.cancelPick = () => { S.pendingFinal = null; notify(); };
 A.rerunFinal = () => {
+  if (isDemo()) return;
   const rf = S.pendingFinal;
   startRun({ "final_pit.revenue_factor": rf }, `${S.scenario}_rf${String(Math.round(rf * 100)).padStart(3, "0")}`);
 };

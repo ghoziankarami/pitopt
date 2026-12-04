@@ -138,3 +138,41 @@ def test_reblock_supports_geosuite_comment_headers_and_extracts_crs_metadata(tmp
     assert summary["crs"] == "EPSG:32748"
     assert summary["vertical_datum"] == "EGM2008"
 
+
+def test_reblock_sentinel_999_reject_zero_waste_and_drop(tmp_path):
+    frame = sub_celled()
+    # Mark four of the eight sub-cells in parent (0,0,0) as unestimated (-999)
+    frame.loc[:3, "ZIRCON"] = -999.0
+    path = tmp_path / "sentinel_subcelled.csv"
+    frame.to_csv(path, index=False)
+
+    # Default 'reject' must fail closed instead of averaging -999 * mass
+    with pytest.raises(ValueError, match="-999"):
+        reblock(spec(path))
+
+    # 'zero_waste' keeps full volume/mass and treats -999 sub-cells as 0-grade rock
+    s_zero = spec(path)
+    s_zero.unestimated_action = "zero_waste"
+    out_zero, sum_zero = reblock(s_zero)
+    cell = frame[(frame["EAST"] < 10) & (frame["NORTH"] < 10)].copy()
+    cell.loc[cell["ZIRCON"] <= -999, "ZIRCON"] = 0.0
+    mass = cell["_EAST"] * cell["_NORTH"] * cell["_RL"] * cell["DENSITY"]
+    expected_zero_grade = float((cell["ZIRCON"] * mass).sum() / mass.sum())
+    got_zero = out_zero[(out_zero["EAST"] < 10) & (out_zero["NORTH"] < 10)]
+    assert float(got_zero["volume"].iloc[0]) == pytest.approx(400.0)
+    assert float(got_zero["ZIRCON"].iloc[0]) == pytest.approx(expected_zero_grade, rel=1e-9)
+    assert sum_zero["unestimated_zeroed"] == 4
+
+    # 'drop' removes -999 sub-cells (4 x 25 m3 = 100 m3 removed -> 300 m3 left in cell (0,0))
+    s_drop = spec(path)
+    s_drop.unestimated_action = "drop"
+    out_drop, sum_drop = reblock(s_drop)
+    kept = frame[(frame["EAST"] < 10) & (frame["NORTH"] < 10) & (frame["ZIRCON"] > -999)]
+    kept_mass = kept["_EAST"] * kept["_NORTH"] * kept["_RL"] * kept["DENSITY"]
+    expected_drop_grade = float((kept["ZIRCON"] * kept_mass).sum() / kept_mass.sum())
+    got_drop = out_drop[(out_drop["EAST"] < 10) & (out_drop["NORTH"] < 10)]
+    assert float(got_drop["volume"].iloc[0]) == pytest.approx(300.0)
+    assert float(got_drop["ZIRCON"].iloc[0]) == pytest.approx(expected_drop_grade, rel=1e-9)
+    assert sum_drop["unestimated_dropped"] == 4
+
+

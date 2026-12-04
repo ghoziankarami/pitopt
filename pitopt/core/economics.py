@@ -29,18 +29,31 @@ from ..config import GRADE_DIVISOR, VOLUME_BASES, VOLUMETRIC_MASS_BASES, Economi
 ORE, WASTE = 1, 0
 
 
+def _basis_of(product: ProductConfig, econ: EconomicsConfig) -> str:
+    return product.grade_basis or econ.grade_basis
+
+
+def _plant_recovery_array(df: pd.DataFrame, product: ProductConfig) -> float | np.ndarray:
+    if product.domain_recovery and "domain" in df.columns:
+        mapping = {str(k): float(v) for k, v in product.domain_recovery.items()}
+        rec = df["domain"].astype(str).map(mapping).fillna(product.plant_recovery).to_numpy(dtype=float)
+        return rec * product.washing_recovery
+    return float(product.plant_recovery * product.washing_recovery)
+
+
 def _recovered_tonnes(
     df: pd.DataFrame, product: ProductConfig, econ: EconomicsConfig, recovered_volume: np.ndarray, recovered_mass: np.ndarray
 ) -> np.ndarray:
-    """Saleable tonnes of one product, after mining and plant recovery."""
-    grade_fraction = df[product.grade_col].to_numpy() / GRADE_DIVISOR[econ.grade_basis]
-    if econ.grade_basis in VOLUMETRIC_MASS_BASES:
+    """Saleable tonnes of one product, after mining, washing, and domain/plant recovery."""
+    basis = _basis_of(product, econ)
+    grade_fraction = df[product.grade_col].to_numpy() / GRADE_DIVISOR[basis]
+    if basis in VOLUMETRIC_MASS_BASES:
         in_situ = recovered_volume * grade_fraction
-    elif econ.grade_basis in VOLUME_BASES:
+    elif basis in VOLUME_BASES:
         in_situ = recovered_volume * grade_fraction * product.density
     else:
         in_situ = recovered_mass * grade_fraction
-    return in_situ * product.plant_recovery
+    return in_situ * _plant_recovery_array(df, product)
 
 
 def product_margin(econ: EconomicsConfig, product: ProductConfig, revenue_factor: float = 1.0) -> float:
@@ -82,6 +95,7 @@ def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, r
 
     cutoffs = {}
     for product in econ.products:
+        basis = _basis_of(product, econ)
         margin = product_margin(econ, product, revenue_factor)
         if margin <= 0:
             cutoffs[product.name] = float("inf")
@@ -90,13 +104,51 @@ def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, r
             cutoffs[product.name] = 0.0
             continue
 
-        payable_per_unit = product.plant_recovery * margin
-        if econ.grade_basis in VOLUME_BASES:
+        payable_per_unit = (product.washing_recovery * product.plant_recovery) * margin
+        if basis in VOLUME_BASES:
             payable_per_unit *= product.density
-        elif econ.grade_basis not in VOLUMETRIC_MASS_BASES:
+        elif basis not in VOLUMETRIC_MASS_BASES:
             payable_per_unit *= rock_density
 
-        cutoffs[product.name] = (feed_cost / payable_per_unit) * GRADE_DIVISOR[econ.grade_basis]
+        cutoffs[product.name] = (feed_cost / payable_per_unit) * GRADE_DIVISOR[basis]
+    return cutoffs
+
+
+def breakeven_cutoff_grades(
+    econ: EconomicsConfig,
+    revenue_factor: float = 1.0,
+    rock_density: float = 1.0,
+    include_rehab: bool = True,
+) -> dict:
+    """Full break-even grade where one product covers mining + processing (+ rehabilitation if `include_rehab=True`).
+
+    Used in Competent Person reserve audits (e.g., total-mining / alluvial / mineral-sands reviews) to check
+    the full economic pit boundary grade with and without rehabilitation cost.
+    """
+    c_vol = econ.mining_cost_per_volume + (econ.rehabilitation_cost_per_volume if include_rehab else 0.0)
+    c_t = econ.mining_cost_per_tonne + (econ.rehabilitation_cost_per_tonne if include_rehab else 0.0)
+    plant_per_insitu_m3 = econ.mining_recovery * (1.0 + econ.dilution) * (
+        econ.processing_cost_per_volume + rock_density * econ.processing_cost_per_tonne
+    )
+    total_cost_per_m3 = c_vol + rock_density * c_t + plant_per_insitu_m3
+
+    cutoffs = {}
+    for product in econ.products:
+        basis = _basis_of(product, econ)
+        margin = product_margin(econ, product, revenue_factor)
+        if margin <= 0:
+            cutoffs[product.name] = float("inf")
+            continue
+        if total_cost_per_m3 <= 0:
+            cutoffs[product.name] = 0.0
+            continue
+        eff_rec = econ.mining_recovery * product.washing_recovery * product.plant_recovery
+        payable_per_m3_unit = eff_rec * margin
+        if basis in VOLUME_BASES:
+            payable_per_m3_unit *= product.density
+        elif basis not in VOLUMETRIC_MASS_BASES:
+            payable_per_m3_unit *= rock_density
+        cutoffs[product.name] = (total_cost_per_m3 / payable_per_m3_unit) * GRADE_DIVISOR[basis]
     return cutoffs
 
 
@@ -146,7 +198,17 @@ def value_blocks(df: pd.DataFrame, econ: EconomicsConfig, revenue_factor: float 
         revenue += (gross - selling) * (1.0 - econ.royalty_rate)
         product_cost += tonnes * product.processing_cost_per_tonne * unit
 
-    plant_cost = ore_tonnes * econ.processing_cost_per_tonne + ore_volume * econ.processing_cost_per_volume
+    if econ.domain_processing_cost_per_tonne and "domain" in out.columns:
+        dom_proc = (
+            out["domain"]
+            .astype(str)
+            .map({str(k): float(v) for k, v in econ.domain_processing_cost_per_tonne.items()})
+            .fillna(econ.processing_cost_per_tonne)
+            .to_numpy(dtype=float)
+        )
+    else:
+        dom_proc = econ.processing_cost_per_tonne
+    plant_cost = ore_tonnes * dom_proc + ore_volume * econ.processing_cost_per_volume
     mining_cost = rock_tonnes * econ.mining_cost_per_tonne + volume * econ.mining_cost_per_volume
     if econ.mining_cost_increment_per_m:
         reference = econ.mining_cost_reference_rl
@@ -163,8 +225,10 @@ def value_blocks(df: pd.DataFrame, econ: EconomicsConfig, revenue_factor: float 
     # Material outside the ore domains cannot be routed to the plant at
     # all, whatever it assays — overburden and bedrock are not feed.
     if "is_ore_domain" in out.columns:
-        outside = ~out["is_ore_domain"].to_numpy(dtype=bool)
-        value_ore = np.where(outside, value_waste, value_ore)
+        eligible = out["is_ore_domain"].to_numpy(dtype=bool)
+        value_ore = np.where(~eligible, value_waste, value_ore)
+    else:
+        eligible = np.ones(len(out), dtype=bool)
 
     out["volume"] = volume
     out["rock_tonnes"] = rock_tonnes
@@ -172,6 +236,10 @@ def value_blocks(df: pd.DataFrame, econ: EconomicsConfig, revenue_factor: float 
     out["revenue"] = revenue
     out["value_ore"] = value_ore
     out["value_waste"] = value_waste
-    out["value"] = np.maximum(value_ore, value_waste)
-    out["destination"] = np.where(value_ore > value_waste, ORE, WASTE)
+    if econ.mining_mode == "total_mining":
+        out["value"] = np.where(eligible, value_ore, value_waste)
+        out["destination"] = np.where(eligible, ORE, WASTE)
+    else:
+        out["value"] = np.maximum(value_ore, value_waste)
+        out["destination"] = np.where(value_ore > value_waste, ORE, WASTE)
     return out

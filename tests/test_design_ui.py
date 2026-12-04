@@ -58,6 +58,35 @@ def site(tmp_path_factory):
     empty = root / "projects" / "empty"
     empty.mkdir()
     (empty / "project.yaml").write_text("project: {name: empty, title: Kosong, order: 9}\nblock_model: {path: x.csv}\noutput: {directory: outputs}\n")
+
+    from pitopt.ui.onboard import build_project
+
+    slug, wraw = build_project({
+        "title": "Wizard Ramp",
+        "slug": "wizard_ramp",
+        "block_model": {
+            "file": "example_block_model.csv",
+            "x_col": "XC", "y_col": "YC", "z_col": "ZC",
+            "dx": 10.0, "dy": 10.0, "dz": 5.0, "density": 1.8,
+        },
+        "economics": {
+            "mining_cost_per_tonne": 2.5,
+            "processing_cost_per_tonne": 9.5,
+            "products": [{"name": "SN", "grade_col": "SN_PCT", "price": 30000.0, "plant_recovery": 0.85}],
+        },
+        "slope_angle": 38.0,
+        "capacity": 250000.0,
+    })
+    wraw["output"] = {"directory": "outputs"}
+    wdir = root / "projects" / slug
+    (wdir / "data").mkdir(parents=True)
+    shutil.copy2(ROOT / "projects/example_tin/example_block_model.csv", wdir / "data/example_block_model.csv")
+    (wdir / "project.yaml").write_text(yaml.safe_dump(wraw, sort_keys=False))
+    wcfg = ProjectConfig.from_yaml(str(wdir / "project.yaml"))
+    for option in ("write_excel", "write_pdf", "write_3d", "write_plot", "write_dxf", "write_design_detail"):
+        setattr(wcfg.output, option, False)
+    run(wcfg, verbose=False, context={"project": slug, "scenario": "project"})
+
     server = UIServer(("127.0.0.1", 0), make_handler(App(root)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -295,6 +324,20 @@ def test_a_project_with_no_run_says_so_and_offers_to_run(page):
     assert page.locator("main >> text=Jalankan optimasi").count() >= 1
 
 
+def test_wizard_project_without_ramp_width_can_open_and_edit_ramp_screen(page):
+    page.evaluate("localStorage.setItem('pitopt-scenario-v2','wizard_ramp/project')")
+    page.reload()
+    page.wait_for_selector("nav.side")
+    go(page, "d-ramp")
+    page.wait_for_selector("input[data-path='ramp.truck_width_m']", timeout=10000)
+    assert "Isi lebar truk" in page.inner_text("main")
+    page.fill("input[data-path='ramp.truck_width_m']", "6.5")
+    page.keyboard.press("Tab")
+    page.wait_for_selector("main :text('22,8')", timeout=10000)
+    assert "Isi lebar truk" not in page.inner_text("main")
+    assert not page.problems, page.problems
+
+
 def test_a_broken_road_is_named_on_the_ramp_screen_and_blocks_the_check(page):
     generate(page)
 
@@ -332,7 +375,10 @@ def test_public_demo_explains_local_upload_and_regenerates_a_sample_design(demo_
     assert page.evaluate("localStorage.getItem('pitopt-lang')") == "en"
     assert "Star on GitHub" in page.inner_text("#demo-banner")
     assert page.locator("#demo-banner a[target=_blank]").get_attribute("href") == "https://github.com/ghoziankarami/pitopt"
-    page.click("button[data-act='manage']")                    # the demo cannot manage projects: it explains the local install
+    manage_btn = page.locator("header button[data-locked-act='manage']")
+    assert manage_btn.is_disabled()
+    assert "🔒" in manage_btn.inner_text()
+    page.click("header button[data-go='unggah']")              # the demo explains the local install via Use your own data ->
     page.wait_for_selector("main h1:has-text('Use your own data')")
     assert "Use your own data" in page.inner_text("main")
     assert "run in the local desktop app" in page.inner_text("main")

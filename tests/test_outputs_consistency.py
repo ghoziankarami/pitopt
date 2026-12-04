@@ -93,7 +93,7 @@ def test_pdf_reports_the_same_headline_numbers(run):
         assert f"{k['npv_plan']:,.0f}" in text
         assert f"{k['npv_best']:,.0f}" in text and f"{k['npv_worst']:,.0f}" in text
     assert "()" not in text, "a label placeholder was left empty"
-    assert "None" not in text and "nan" not in text.lower().replace("finance", "")
+    assert "None" not in text and "nan" not in text.lower().replace("finance", "").replace("provenance", "")
 
 
 def _faces(path):
@@ -199,8 +199,34 @@ def test_write_3d_html_is_offline_no_cdn(tmp_path):
     topo = np.full((11, 11), 100.0)
     pit = np.full((11, 11), 80.0)
     out = tmp_path / "demo_3d_viewer.html"
-    write_interactive_3d(xs, ys, topo, pit, [], str(out), "Demo Pit")
-    _assert_offline_3d_html(out.read_text(encoding="utf-8"))
+    write_interactive_3d(xs, ys, topo, pit, [], str(out), "Demo Pit", crs="EPSG:32748", vertical_datum="EGM2008")
+    html = out.read_text(encoding="utf-8")
+    _assert_offline_3d_html(html)
+    assert 'name="crs" content="EPSG:32748"' in html
+    assert 'name="vertical-datum" content="EGM2008"' in html
+
+
+def test_workbook_parameters_sheet_preserves_crs_and_vertical_datum(tmp_path):
+    from pitopt.config import ProjectConfig
+    from pitopt.io.excel import write_workbook
+
+    cfg = ProjectConfig.from_yaml(str(ROOT / "projects/example_tin/project.yaml"))
+    cfg.block_model.crs = "EPSG:32748"
+    cfg.block_model.vertical_datum = "EGM2008"
+    out = tmp_path / "metadata.xlsx"
+    write_workbook(
+        str(out), cfg, pd.DataFrame(columns=["Item", "Value"]), pd.DataFrame(), pd.DataFrame(), None,
+        None, pd.DataFrame(), {}, inputs=pd.DataFrame([
+            {"Item": "Coordinate Reference System (CRS)", "Value": cfg.block_model.crs, "Unit": ""},
+            {"Item": "Vertical datum", "Value": cfg.block_model.vertical_datum, "Unit": ""},
+        ]),
+    )
+    parameters = pd.read_excel(out, sheet_name="Parameters").set_index("Parameter")
+    inputs = pd.read_excel(out, sheet_name="Input").set_index("Item")
+    assert parameters.loc["crs", "Value"] == "EPSG:32748"
+    assert parameters.loc["vertical_datum", "Value"] == "EGM2008"
+    assert inputs.loc["Coordinate Reference System (CRS)", "Value"] == "EPSG:32748"
+    assert inputs.loc["Vertical datum", "Value"] == "EGM2008"
 
 
 def test_write_report_pdf_includes_crs_provenance_and_design_reconciliation(tmp_path):
@@ -277,3 +303,55 @@ def test_write_surface_dxf_embeds_crs_and_vertical_datum_metadata(tmp_path):
     assert meta["VERTICAL_DATUM"] == "EGM2008"
     doc = ezdxf.readfile(str(dxf_path))
     assert doc.units == ezdxf.units.M
+
+
+def test_pipeline_pdf_carries_provenance_design_reconciliation_and_scipy_dinic_subtitle(tmp_path):
+    import pypdfium2 as pdfium
+    import yaml
+
+    from pitopt.config import ProjectConfig
+    from pitopt.pipeline import run as run_project
+
+    bm = tmp_path / "m.csv"
+    rows = [
+        (x * 10.0, y * 10.0, -z * 5.0, 1.8 if z >= 1 else 0.1, 2.5, "OXIDE" if z == 0 else "FRESH", "TERUKUR")
+        for x in range(5)
+        for y in range(5)
+        for z in range(3)
+    ]
+    pd.DataFrame(rows, columns=["X", "Y", "Z", "AU_GPT", "SG", "DOM", "CLS"]).to_csv(bm, index=False)
+    cfg_path = tmp_path / "p.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "project": {"name": "pdf_sync"},
+                "block_model": {"path": "m.csv", "x_col": "X", "y_col": "Y", "z_col": "Z", "density_col": "SG", "domain_col": "DOM", "class_col": "CLS", "dx": 10.0, "dy": 10.0, "dz": 5.0, "include_classes": ["TERUKUR"]},
+                "economics": {
+                    "currency": "IDR",
+                    "capex": 50_000.0,
+                    "grade_basis": "gpt",
+                    "mining_cost_per_tonne": 2.0,
+                    "processing_cost_per_tonne": 10.0,
+                    "products": [{"name": "AU", "grade_col": "AU_GPT", "price": 2200.0, "price_unit": "oz", "plant_recovery": 0.90}],
+                },
+                "slope": {"overall_angle_deg": 45.0},
+                "design": {"enabled": True, "bench_height": 5.0, "bench_face_angle_deg": 65.0, "cell": 2.5},
+                "shells": {"revenue_factors": [0.7, 1.0]},
+                "final_pit": {"criterion": "average", "tolerance": 0.01},
+                "pushbacks": {"method": "shells", "duration_years": "auto", "min_width": 15.0},
+                "schedule": {"enabled": True, "ore_capacity": 15_000.0, "basis": "tonnes", "discount_rate": 0.10},
+                "provenance": {"slope.overall_angle_deg": {"source": "terukur", "note": "Uji Geoteknik AD1"}},
+                "output": {"directory": "out", "write_dxf": False, "write_excel": False, "write_pdf": True, "write_plot": False, "write_3d": False},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = run_project(ProjectConfig.from_yaml(str(cfg_path)), verbose=False)
+    pdf = pdfium.PdfDocument(res.outputs["pdf_report"])
+    text = "\n".join(pdf[i].get_textpage().get_text_range() for i in range(len(pdf)))
+    assert "SciPy Dinic maximum closure" in text
+    assert "Parameter Provenance" in text
+    assert "Uji Geoteknik AD1" in text
+    assert "Practical Design Reconciliation" in text
+    assert "Mineral Reserve Statement" in text
+

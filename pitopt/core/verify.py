@@ -26,6 +26,7 @@ import pandas as pd
 
 from ..config import ProjectConfig
 from .pitsurface import pit_surface_grid
+from .precedence import sector_angle_at_bearing
 
 
 def _angle_groups(cfg: ProjectConfig, blocks: pd.DataFrame) -> list[tuple[np.ndarray, float]]:
@@ -52,8 +53,11 @@ def wall_check(cfg: ProjectConfig, blocks: pd.DataFrame, elevation: Callable | N
     _xs, _ys, surface = pit_surface_grid(blocks, in_pit, elevation)
     dx = float(blocks["dx"].iloc[0])
     dz = float(blocks["dz"].iloc[0])
-    # a surface wall may be as steep as the steepest domain allows; the cone check is the per-domain test
-    tan = math.tan(math.radians(max(a for _m, a in _angle_groups(cfg, blocks))))
+    # a surface wall may be as steep as the steepest domain/sector allows; the cone check is the per-domain/sector test
+    max_angle = max(a for _m, a in _angle_groups(cfg, blocks))
+    if cfg.slope.sector_angles:
+        max_angle = max([max_angle, *(float(s["angle_deg"]) for s in cfg.slope.sector_angles)])
+    tan = math.tan(math.radians(max_angle))
 
     mined = np.zeros(surface.shape, dtype=bool)
     pit = blocks[in_pit]
@@ -63,7 +67,11 @@ def wall_check(cfg: ProjectConfig, blocks: pd.DataFrame, elevation: Callable | N
     worst, count, pairs = 0.0, 0, 0
     steepest = []
     for di in range(-cells, cells + 1):
+        if abs(di) >= surface.shape[0]:
+            continue
         for dj in range(-cells, cells + 1):
+            if abs(dj) >= surface.shape[1]:
+                continue
             d = math.hypot(di, dj) * dx
             if d == 0 or d > radius_m:
                 continue
@@ -97,17 +105,49 @@ def _grid(blocks: pd.DataFrame, values: np.ndarray, fill: int) -> tuple[np.ndarr
     return grid, shape
 
 
-def _cone_pairs(shape: tuple, dx: float, dz: float, tan: float, levels: int, slack_m: float):
+def _cone_pairs(
+    shape: tuple,
+    dx: float,
+    dz: float,
+    tan: float,
+    levels: int,
+    slack_m: float,
+    sector_angles: list[dict] | None = None,
+    base_angle_deg: float | None = None,
+    combine_min: bool = False,
+):
     """(level, di, dj) for every cell inside the true cone, shrunk by
     `slack_m` so one block of grid discretisation is not flagged."""
+    if not sector_angles:
+        for level in range(1, min(levels, shape[0]) + 1):
+            r = level * dz / tan - slack_m
+            if r < 0:
+                continue
+            rc = int(r // dx)
+            for di in range(-rc, rc + 1):
+                for dj in range(-rc, rc + 1):
+                    if math.hypot(di, dj) * dx <= r:
+                        yield level, di, dj
+        return
+
+    default_ang = float(base_angle_deg or math.degrees(math.atan(tan)))
+    min_ang = min([default_ang, *(float(s["angle_deg"]) for s in sector_angles)])
+    tan_min = math.tan(math.radians(min_ang))
     for level in range(1, min(levels, shape[0]) + 1):
-        r = level * dz / tan - slack_m
-        if r < 0:
+        max_r = level * dz / tan_min - slack_m
+        if max_r < 0:
             continue
-        rc = int(r // dx)
+        rc = int(max_r // dx)
         for di in range(-rc, rc + 1):
             for dj in range(-rc, rc + 1):
-                if math.hypot(di, dj) * dx <= r:
+                dist = math.hypot(di, dj) * dx
+                if dist == 0.0:
+                    eff_ang = min_ang
+                else:
+                    brg = math.degrees(math.atan2(di * dx, dj * dx)) % 360.0
+                    sec_ang = sector_angle_at_bearing(brg, sector_angles, default_ang)
+                    eff_ang = min(default_ang, sec_ang) if combine_min else sec_ang
+                if dist <= level * dz / math.tan(math.radians(eff_ang)) - slack_m:
                     yield level, di, dj
 
 
@@ -127,13 +167,17 @@ def cone_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -> di
     k, i, j = np.nonzero(state == 1)
     row = grid_row[k, i, j]
     bad = np.zeros(len(k), dtype=bool)
+    has_dom = bool(cfg.slope.domain_angles and "domain" in blocks.columns)
     for mask, angle in _angle_groups(cfg, blocks):
         sel = np.flatnonzero(mask[row])
         if not len(sel):
             continue
         ks, is_, js = k[sel], i[sel], j[sel]
         tan = math.tan(math.radians(angle))
-        for level, di, dj in _cone_pairs(shape, dx, dz, tan, levels, slack_m=dx):
+        for level, di, dj in _cone_pairs(
+            shape, dx, dz, tan, levels, slack_m=dx,
+            sector_angles=cfg.slope.sector_angles or None, base_angle_deg=angle, combine_min=has_dom,
+        ):
             ok, above = _shifted(state, ks, is_, js, level, di, dj)
             hit = np.zeros(len(ks), dtype=bool)
             hit[np.flatnonzero(ok)[above == 0]] = True
@@ -150,12 +194,16 @@ def schedule_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -
     p = period[k, i, j]
     row = grid_row[k, i, j]
     bad = np.zeros(len(k), dtype=bool)
+    has_dom = bool(cfg.slope.domain_angles and "domain" in blocks.columns)
     for mask, angle in _angle_groups(cfg, blocks):
         sel = np.flatnonzero(mask[row])
         if not len(sel):
             continue
         tan = math.tan(math.radians(angle))
-        for level, di, dj in _cone_pairs(shape, dx, dz, tan, levels, slack_m=dx):
+        for level, di, dj in _cone_pairs(
+            shape, dx, dz, tan, levels, slack_m=dx,
+            sector_angles=cfg.slope.sector_angles or None, base_angle_deg=angle, combine_min=has_dom,
+        ):
             ok, above = _shifted(period, k[sel], i[sel], j[sel], level, di, dj)
             hit = np.zeros(len(sel), dtype=bool)
             hit[np.flatnonzero(ok)[above > p[sel][ok]]] = True

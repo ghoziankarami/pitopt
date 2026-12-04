@@ -10,18 +10,76 @@ import { t } from "./i18n.js";
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const mb = (b) => (b >= 1e9 ? `${fmt(b / 1e9, 2)} GB` : b >= 1e6 ? `${fmt(b / 1e6, 1)} MB` : `${fmt(b / 1e3, 0)} kB`);
 
-A.manage = () => {
-  if (S.demoMode) { location.hash = "#/unggah"; return; }      // the public demo cannot create, rename or delete
+let lastMcpToken = "";
+
+function mcpCardHtml(st) {
+  const on = !!st?.enabled;
+  const url = st?.url || "";
+  const tok = st?.token || lastMcpToken || "";
+  const snippet = on && url
+    ? JSON.stringify({ mcpServers: { "pitopt-desktop": { url, headers: { Authorization: `Bearer ${tok || "<ROTATE_TOKEN>"}` } } } }, null, 2)
+    : "";
+  return `<div class="card" id="mg-mcp-card" style="margin-top:16px">
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
+      <div><b>${t("Server MCP Lokal")}</b> <span class="pill ${on ? "ok" : "mute"}">${t(on ? "Aktif" : "Nonaktif")}</span></div>
+      <div class="row" style="gap:6px">
+        ${on ? `<button class="btn small" data-act="mcpRotate">${t("Putar Token")}</button><button class="btn small" data-act="mcpDisable">${t("Matikan")}</button>`
+             : `<button class="btn small" data-act="mcpEnable">${t("Aktifkan MCP")}</button>`}
+      </div>
+    </div>
+    <p class="small muted" style="margin:6px 0 0">${t("Jembatan JSON-RPC lokal (127.0.0.1) untuk Claude Desktop, Cursor, atau Antigravity ke tab PitOpt aktif.")}</p>
+    ${on && url ? `<div class="small num" style="margin-top:8px;word-break:break-all">${esc(url)}</div>
+      <pre class="log" style="margin-top:8px;max-height:130px;font-size:11px">${esc(snippet)}</pre>` : ""}
+  </div>`;
+}
+
+A.manage = async () => {
+  if (S.demoMode || document.body.classList.contains("demo")) return;      // the public demo cannot create, rename or delete
   const { project, scenario } = scenarioMeta();
   if (!project) return A.newProject();
+  let mcpSt = { enabled: false };
+  try { mcpSt = await api("/api/mcp/status"); } catch (_e) { /* ignore */ }
   modal("Kelola proyek", `
     <button class="btn primary" data-act="newProject" style="width:100%;margin-bottom:16px">+ Proyek baru dari data Anda</button>
     <div class="fld"><label>Nama proyek</label><div class="row" style="gap:8px"><input type="text" id="mg-title" style="flex:1" value="${esc(project.title)}"><button class="btn" data-act="mgRename" data-kind="project">Simpan</button></div>
       <div class="hint">Folder <span class="num">projects/${esc(project.id)}</span> tidak berubah; hanya nama tampilan.</div></div>
     <div class="fld" style="margin-top:14px"><label>Nama skenario ini</label><div class="row" style="gap:8px"><input type="text" id="mg-scen" style="flex:1" value="${esc(scenario?.label || "")}"><button class="btn" data-act="mgRename" data-kind="scenario">Simpan</button></div></div>
+    ${mcpCardHtml(mcpSt)}
     <div class="card" style="margin-top:20px;border-color:var(--bad);background:var(--bad-bg)"><b class="bad">Hapus</b>
       <p class="small muted" style="margin:6px 0 10px">Penghapusan permanen dan tidak bisa dibatalkan. Anda akan melihat daftar berkas sebelum mengonfirmasi.</p>
       <div class="row" style="gap:8px"><button class="btn" data-act="mgDelete" data-kind="scenario" ${project.scenarios.length < 2 ? 'disabled title="Satu-satunya skenario; hapus proyeknya"' : ""}>Hapus skenario ini…</button><button class="btn" data-act="mgDelete" data-kind="project">Hapus proyek…</button></div></div>`, "");
+};
+
+A.mcpEnable = async () => {
+  try {
+    const st = await post("/api/mcp/enable", {});
+    lastMcpToken = st.token || "";
+    window.PitOptMcp?.start();
+    const el = document.getElementById("mg-mcp-card");
+    if (el) el.outerHTML = mcpCardHtml(st);
+    toast(t("Server MCP lokal diaktifkan."));
+  } catch (e) { toast(e.message); }
+};
+
+A.mcpRotate = async () => {
+  try {
+    const st = await post("/api/mcp/rotate", {});
+    lastMcpToken = st.token || "";
+    const el = document.getElementById("mg-mcp-card");
+    if (el) el.outerHTML = mcpCardHtml(st);
+    toast(t("Token MCP diperbarui."));
+  } catch (e) { toast(e.message); }
+};
+
+A.mcpDisable = async () => {
+  try {
+    const st = await post("/api/mcp/disable", {});
+    lastMcpToken = "";
+    window.PitOptMcp?.stop();
+    const el = document.getElementById("mg-mcp-card");
+    if (el) el.outerHTML = mcpCardHtml(st);
+    toast(t("Server MCP lokal dimatikan."));
+  } catch (e) { toast(e.message); }
 };
 
 A.mgRename = async (el) => {

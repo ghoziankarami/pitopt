@@ -140,6 +140,36 @@ def test_a_narrow_floor_is_widened_to_exactly_the_minimum_and_a_wide_one_is_left
     assert not changed and same.area == pytest.approx(300 * 60)
 
 
+def test_widened_floor_meets_the_minimum_width_without_round_buffer_shortfall():
+    triangle = Polygon([(0.0, 0.0), (25.0, 0.0), (0.0, 25.0)])
+    widened, changed = widen_to_min_width(triangle, 30.0)
+    assert changed
+    assert working_width(widened) >= 30.0
+
+
+def test_widened_sharp_right_triangle_from_porphyry_demo_converges():
+    # Real floor part from the porphyry demo "Generate design" (40 m minimum): the half-gap step was still
+    # 6e-7 m short after 8 passes and raised "could not widen floor to the 40 m minimum; measured 40 m".
+    triangle = Polygon([(500570, 9150550), (500530, 9150510), (500530, 9150550)])
+    widened, changed = widen_to_min_width(triangle, 40.0)
+    assert changed
+    assert 40.0 <= working_width(widened) < 40.02          # overshoot bounded by ~1 oracle tolerance
+
+
+def test_widened_irregular_dumbbell_sliver_meets_exact_minimum_width():
+    # Two 18 m squares joined by a 4 m neck: single-pass buffer undershoots 50 m by ~0.004 m.
+    dumbbell = box(0.0, 0.0, 18.0, 18.0).union(box(16.0, 7.0, 62.0, 11.0)).union(box(60.0, 0.0, 78.0, 18.0))
+    widened, changed = widen_to_min_width(dumbbell, 50.0)
+    assert changed
+    assert working_width(widened) >= 50.0
+
+    # Asymmetric narrow wedge: single-pass buffer undershoots 60 m by ~0.005 m.
+    wedge = Polygon([(0.0, 0.0), (60.0, 0.0), (60.0, 8.0), (18.0, 18.0), (0.0, 18.0)])
+    widened_wedge, changed_wedge = widen_to_min_width(wedge, 60.0)
+    assert changed_wedge
+    assert working_width(widened_wedge) >= 60.0
+
+
 def test_each_part_of_a_split_floor_is_widened_on_its_own():
     parts = box(-100, -10, -40, 10).union(box(40, -25, 100, 25))     # 20 m wide and 50 m wide
     wide, changed = widen_to_min_width(parts, 40.0)
@@ -258,6 +288,8 @@ def exported(tmp_path_factory):
     blocks = pd.read_csv(EXAMPLE)
     in_pit = blocks["in_pit"].to_numpy().astype(bool)
     cfg = ProjectConfig.from_yaml("projects/example_tin/project.yaml")
+    cfg.block_model.crs = "EPSG:32748"
+    cfg.block_model.vertical_datum = "EGM2008"
     cfg.output.design_shell_reference = True
     cfg.provenance = {"design.detail.ramp.grade_pct": {"source": "asumsi", "note": "typical for the fleet"},
                       "design.detail.ramp.width_m": {"source": "dokumen", "ref": "Haul study T2"}}
@@ -307,10 +339,12 @@ def test_the_ramp_dxf_carries_the_real_elevations_and_both_edges(exported):
 def test_the_provenance_travels_in_the_dxf_header_and_the_json(exported):
     detail, _, out, _ = exported
     header = dict(ezdxf.readfile(out / "ex_design_benches.dxf").header.custom_vars.properties)
+    assert header["PD_CRS"] == "EPSG:32748" and header["PD_VERTICAL_DATUM"] == "EGM2008"
     assert header["PD_SHELL_SHA256"] == detail.shell_sha256 and header["PD_SIGNED_BY_CP"] == "false"
     assert header["PD_VALIDATION_RECONCILIATION"] == detail.validation.by_check()["reconciliation"]
     doc = json.loads((out / "ex_design_detail.json").read_text())
     prov = doc["provenance"]
+    assert prov["crs"] == "EPSG:32748" and prov["verticalDatum"] == "EGM2008"
     assert prov["signedByCP"] is False and prov["sourceShell"]["final_rf"] == 0.96
     assert prov["sourceShell"]["sha256"] == detail.shell_sha256 and len(detail.shell_sha256) == 64
     assert set(prov["validation"]) == {"shapeFit", "ira", "osa", "reconciliation", "ramp", "selfIntersection", "minWidth"}
@@ -346,6 +380,9 @@ def test_the_workbook_has_the_sheets_a_report_reads(exported):
     sheets = pd.read_excel(out / "ex_design_reconciliation.xlsx", sheet_name=None)
     assert list(sheets) == ["Reconciliation", "By bench", "Validation", "Sectors", "Parameters"]
     assert len(sheets["Validation"]) > 0 and len(sheets["Sectors"]) == 1
+    params = sheets["Parameters"].set_index("id")["value"]
+    assert params["block_model.crs"] == "EPSG:32748"
+    assert params["block_model.vertical_datum"] == "EGM2008"
 
 
 # ── the whole pipeline: switching it on must not move anything that was there ───────────────────────────────────
@@ -574,3 +611,87 @@ def test_run_all_reports_both_3_bench_metrics_and_detects_steep_wall():
     d = out["design"]
     assert "steepest_over_3_benches_deg" in d
     assert d["steepest_wall_over_3_benches_deg"] >= 49.0
+
+
+# ── shell-constrained upward bench stack (anchor="shell") ───────────────────────────────────────────────────────
+def _ballooning_shell_blocks():
+    H, levels = 5.0, 6
+    small = Point(0, 0).buffer(15, quad_segs=48)
+    huge = Point(0, 0).buffer(120, quad_segs=48)
+    blocks_list, size, z0 = [], 5.0, 0.0
+    for k in range(levels):
+        shape = huge if levels // 3 <= k <= 2 * levels // 3 else small
+        minx, miny, maxx, maxy = shape.bounds
+        xs = np.arange(minx, maxx, size) + size / 2
+        ys = np.arange(miny, maxy, size) + size / 2
+        gx, gy = np.meshgrid(xs, ys, indexing="ij")
+        inside = shapely.contains_xy(shape, gx.ravel(), gy.ravel())
+        blocks_list.append(pd.DataFrame({
+            "x": gx.ravel()[inside], "y": gy.ravel()[inside], "z": z0 + H / 2 + k * H,
+            "dx": size, "dy": size, "dz": H, "destination": 1,
+            "rock_tonnes": 1.0, "ore_tonnes": 1.0, "value": 1.0,
+        }))
+    blocks = pd.concat(blocks_list, ignore_index=True)
+    return H, blocks, np.ones(len(blocks), dtype=bool)
+
+
+def test_shell_anchor_passes_ballooning_mid_height_shell_while_floor_anchor_still_blocks():
+    H, blocks, in_pit = _ballooning_shell_blocks()
+
+    def build_with(anchor: str):
+        cfg = ProjectConfig.from_yaml("projects/example_tin/project.yaml")
+        cfg.design.bench_height = H
+        cfg.design.detail = DesignDetailConfig(
+            enabled=True,
+            anchor=anchor,
+            berm=BermConfig(method="manual", width=2.0),
+            ramp=RampConfig(enabled=False),
+        )
+        return build_design(blocks, in_pit, cfg)
+
+    floor_d = build_with("floor")
+    assert floor_d.validation.status("shape_fit") == BLOCKED
+
+    shell_d = build_with("shell")
+    assert shell_d.validation.status("shape_fit") == OK
+    assert shell_d.validation.status("self_intersection") == OK
+    for above, below in zip(shell_d.stack.benches, shell_d.stack.benches[1:]):
+        assert above.toe.buffer(shell_d.stack.config.limits.tolerance_m).contains(below.crest)
+    for b in shell_d.stack.benches:
+        mid = shell_d.stack.section_at(0.5 * (b.toe_rl + b.crest_rl))
+        assert b.crest.buffer(1e-2).contains(mid)
+        assert mid.buffer(1e-2).contains(b.toe)
+    assert all(abs(v) < 1e-6 for v in shell_d.reconciliation.residual().values())
+
+
+def test_shell_anchor_with_widen_floor_to_min_width_attributes_dilution():
+    H = 10.0
+    # Narrow 20 m wide floor (2 blocks across) below a wider 60 m upper bench
+    gx, gy, gk = np.meshgrid(np.arange(-6, 6), np.arange(-6, 6), np.arange(2), indexing="ij")
+    x, y, z = (gx.ravel() + 0.5) * 10.0, (gy.ravel() + 0.5) * 10.0, (gk.ravel() + 0.5) * H
+    in_pit = np.where(
+        gk.ravel() == 0,
+        (np.abs(x) < 10.0) & (np.abs(y) < 40.0),
+        (np.abs(x) < 30.0) & (np.abs(y) < 40.0),
+    )
+    blocks = pd.DataFrame({
+        "x": x, "y": y, "z": z, "dx": 10.0, "dy": 10.0, "dz": H,
+        "destination": 1, "rock_tonnes": 1000.0, "ore_tonnes": 500.0, "value": 100.0,
+    })
+
+    cfg = ProjectConfig.from_yaml("projects/example_tin/project.yaml")
+    cfg.design.bench_height = H
+    cfg.design.bench_face_angle_deg = 70.0
+    cfg.design.detail = DesignDetailConfig(
+        enabled=True,
+        anchor="shell",
+        berm=BermConfig(method="manual", width=2.0),
+        limits=DesignLimitsConfig(min_mining_width_m=40.0, widen_floor_to_min_width=True),
+        ramp=RampConfig(enabled=False),
+    )
+    d = build_design(blocks, in_pit, cfg)
+    assert d.floor_widened
+    assert d.validation.status("min_width") == OK
+    assert d.validation.status("self_intersection") == OK
+    assert d.reconciliation.gained["min_width"].blocks > 0
+    assert all(abs(v) < 1e-6 for v in d.reconciliation.residual().values())

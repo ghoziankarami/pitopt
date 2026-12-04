@@ -155,6 +155,20 @@ def validate(stack: BenchStack, angles, osa: list[SectorOSA], ramp: Ramp | None,
         else:
             findings.append(Finding("ramp", "", OK, f"one continuous road from the floor to the crest, "
                                                     f"{ramp.horizontal_length_m:,.0f} m at {ramp.sizing.grade_pct:g}%"))
+            if ramp.secondary_lobes:
+                affected = sorted({int(e["bench"]) for e in ramp.secondary_lobes})
+                bench_label = ", ".join(str(b) for b in affected)
+                max_area = max(float(e["unserved_area_m2"]) for e in ramp.secondary_lobes)
+                max_parts = max(int(e["unserved_parts"]) for e in ramp.secondary_lobes)
+                findings.append(Finding(
+                    "ramp",
+                    f"bench {bench_label}",
+                    WARNING,
+                    f"ramp serves only the primary pit lobe; {max_parts} disconnected secondary lobe(s) on bench(es) "
+                    f"{bench_label} remain unserved (up to {max_area:,.0f} m2)",
+                    max_area,
+                    0.0,
+                ))
         if not ramp.sizing.width_ok:
             findings.append(Finding("ramp", "", WARNING, f"the road is {ramp.sizing.width_m:g} m wide, narrower than the "
                                                          f"{ramp.sizing.required_width_m:g} m the fleet needs",

@@ -318,3 +318,81 @@ def test_a_road_on_the_bundled_examples_real_shell_is_complete_and_at_grade(anch
         assert sector.osa_deg < sector.osa_no_ramp_deg                    # the road flattens the wall
         assert sector.crossings_max >= 1
     assert design.floor_width_m > 0
+
+
+# ── multi-part floor continuity (primary_lobe vs strict) ────────────────────────────────────────────────────────
+def test_multi_part_validation_rejects_unknown_mode():
+    cfg = ProjectConfig.from_yaml("projects/example_tin/project.yaml")
+    cfg.design.detail = DesignDetailConfig(
+        enabled=True,
+        ramp=RampConfig(width_m=20.0, multi_part="connect_all"),
+    )
+    with pytest.raises(ValueError, match="multi_part must be 'strict' or 'primary_lobe'"):
+        cfg.validate()
+
+
+def test_primary_lobe_completes_split_floor_at_grade_and_flags_unserved_lobe(tmp_path):
+    import ezdxf
+    from test_design_detail_acceptance import SPLIT_FLOOR, shell
+
+    from pitopt.core.design_detail.builder import build_design
+    from pitopt.io.design_export import document, provenance, write_ramp_dxf
+
+    blocks, in_pit = shell(SPLIT_FLOOR)
+
+    def make_cfg(multi_part: str) -> ProjectConfig:
+        cfg = ProjectConfig.from_yaml("projects/example_tin/project.yaml")
+        cfg.design.bench_height, cfg.design.bench_face_angle_deg = 10.0, 65.0
+        cfg.design.detail = DesignDetailConfig(
+            enabled=True,
+            berm=BermConfig(method="ritchie"),
+            ramp=RampConfig(width_m=25.0, grade_pct=9.0, multi_part=multi_part),
+        )
+        return cfg
+
+    strict_design = build_design(blocks, in_pit, make_cfg("strict"))
+    assert not strict_design.ramp.complete
+    assert strict_design.validation.status("ramp") == BLOCKED
+
+    cfg_primary = make_cfg("primary_lobe")
+    d = build_design(blocks, in_pit, cfg_primary)
+    ramp = d.ramp
+    assert ramp.complete
+    assert d.validation.status("ramp") == WARNING
+    assert ramp.secondary_lobes
+    assert all(entry["unserved_parts"] >= 1 and entry["unserved_area_m2"] > 0 for entry in ramp.secondary_lobes)
+    assert any(f.check == "ramp" and f.status == WARNING and f.scope.startswith("bench ") for f in d.validation.findings)
+    assert all(g == pytest.approx(9.0, abs=0.1) for g in ramp.grade_by_bench().values())
+    assert len(ramp.grade_by_bench()) == len(d.stack.benches)
+    assert all(math.isfinite(o.osa_deg) for o in d.osa)
+
+    shell_meta = {"final_shell": 1, "final_rf": 1.0}
+    doc_json = document(d, cfg_primary, shell_meta)
+    assert doc_json["ramp"]["secondary_lobes"] == ramp.secondary_lobes
+    dxf_path = write_ramp_dxf(d, tmp_path / "split_ramp.dxf", provenance(d, cfg_primary, shell_meta))
+    assert dxf_path.stat().st_size > 0
+    dxf = ezdxf.readfile(dxf_path)
+    assert len([e for e in dxf.modelspace().query("POLYLINE") if e.dxf.layer == "PD_RAMP_CL"]) == 1
+
+
+def test_primary_lobe_stays_continuous_when_lobes_merge_and_centre_shifts():
+    floor_2lobe = Point(-80, 0).buffer(55, quad_segs=48).union(Point(80, 0).buffer(40, quad_segs=48))
+    d = DesignConfig(
+        bench_height=10.0,
+        bench_face_angle_deg=65.0,
+        detail=DesignDetailConfig(
+            enabled=True,
+            berm=BermConfig(method="manual", width=8.0),
+            ramp=RampConfig(width_m=20.0, grade_pct=9.0, multi_part="primary_lobe"),
+        ),
+    )
+    sectors, _ = resolve_sectors(d, 40.0)
+    stack = build_bench_stack(floor_2lobe, 1000.0, 6, sectors, d.detail)
+    ramp = build_ramp(stack, size_ramp(d.detail.ramp), d.detail.ramp)
+    assert ramp.complete
+    assert ramp.secondary_lobes
+    assert len(ramp.grade_by_bench()) == 6
+    assert all(g == pytest.approx(9.0, abs=0.1) for g in ramp.grade_by_bench().values())
+    step_lengths = np.hypot(np.diff(ramp.x), np.diff(ramp.y))
+    assert step_lengths.max() < 5.0
+    assert (np.diff(ramp.z) > 0).all()

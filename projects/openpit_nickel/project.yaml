@@ -1,0 +1,136 @@
+# Synthetic Open-Pit Nickel Laterite (Ni-Co) — Orebit Datasets 05-nikel-laterit-open-pit
+# Attribution: Orebit Open-Pit Datasets "05-nikel-laterit-open-pit", CC BY 4.0
+# https://github.com/ghoziankarami/orebit-datasets/tree/main/05-nikel-laterit-open-pit
+# Synthetic model for teaching and software verification; not JORC/KCMI compliant.
+
+project:
+  order: 3
+  name: openpit_nickel
+  title: "Open-Pit Nickel Laterite (Ni-Co)"
+  scenario: "Dasar · Laterit"
+
+block_model:
+  path: data/block_model.csv
+  x_col: X
+  y_col: Y
+  z_col: Z
+  density_col: DENSITY
+  domain_col: DOMAIN
+  class_col: CLASS
+  dx_col: DX
+  dy_col: DY
+  dz_col: DZ
+  dx: 25.0
+  dy: 25.0
+  dz: 2.0
+  crs: EPSG:32751
+  vertical_datum: MSL
+  ore_domains: [LIM, SAP]
+
+surface:
+  path: data/surface_topo.dxf
+  format: dxf
+
+slope:
+  overall_angle_deg: 32.0
+
+economics:
+  grade_basis: mass_percent
+  mining_recovery: 0.95
+  dilution: 0.05
+  royalty_rate: 0.05
+  mining_cost_per_tonne: 3.5
+  mining_cost_per_volume: 0.0
+  mining_cost_increment_per_m: 0.0
+  rehabilitation_cost_per_tonne: 0.25
+  rehabilitation_cost_per_volume: 0.0
+  processing_cost_per_tonne: 45.0
+  processing_cost_per_volume: 0.0
+  products:
+    - name: NI
+      grade_col: NI_PCT
+      price: 16500.0
+      price_unit: t
+      plant_recovery: 0.85
+      density: 1.0
+      processing_cost_per_tonne: 0.0
+      selling_cost_per_tonne: 500.0
+      selling_cost_per_volume: 0.0
+    - name: CO
+      grade_col: CO_PCT
+      price: 28000.0
+      price_unit: t
+      plant_recovery: 0.75
+      density: 1.0
+      processing_cost_per_tonne: 0.0
+      selling_cost_per_tonne: 800.0
+      selling_cost_per_volume: 0.0
+
+design:
+  enabled: true
+  bench_height: 4.0
+  bench_face_angle_deg: 55.0
+  cell: 5.0
+  detail:
+    enabled: false
+    anchor: shell
+    berm:
+      method: slope
+    ramp:
+      enabled: true
+      pattern: spiral
+      multi_part: primary_lobe
+      truck_width_m: 4.5
+      lanes: 2
+      safety_berm_m: 1.5
+      drain_m: 0.5
+      grade_pct: 9.0
+      grade_min_pct: 8.0
+      grade_max_pct: 10.0
+    limits:
+      min_mining_width_m: 25.0
+      widen_floor_to_min_width: true
+
+shells:
+  revenue_factors: [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]
+
+final_pit:
+  criterion: average
+  tolerance: 0.01
+
+pushbacks:
+  method: strips
+  strip_width: 75.0
+  strip_axis: auto
+  strip_direction: auto
+
+schedule:
+  enabled: true
+  periods: 8
+  period_years: 1.0
+  basis: tonnes
+  discount_rate: 0.1
+
+sensitivity:
+  enabled: false
+
+output:
+  directory: outputs
+  write_dxf: true
+  write_plot: true
+  write_excel: true
+  write_pdf: true
+  write_3d: true
+  write_results: true
+  verify: true
+
+provenance:
+  slope.overall_angle_deg:
+    source: asumsi
+    note: Sudut lereng laterit ilustratif untuk studi kasus sintetis.
+  economics.mining_cost_per_tonne:
+    source: asumsi
+    note: Biaya gali ilustratif untuk studi kasus sintetis.
+  economics.processing_cost_per_tonne:
+    source: asumsi
+    note: Biaya olah ilustratif untuk studi kasus sintetis.

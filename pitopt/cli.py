@@ -153,7 +153,7 @@ def _cmd_reblock(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pitopt", description="Open-pit ultimate pit limit optimisation (preflow-push)")
+    parser = argparse.ArgumentParser(prog="pitopt", description="Open-pit ultimate pit limit optimisation (SciPy Dinic max-flow)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     run_parser = sub.add_parser("run", help="solve the pit and write DXF/CSV outputs")

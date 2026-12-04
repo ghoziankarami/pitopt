@@ -11,11 +11,15 @@ LINE and INSERT were not read at all; and a 2D contour string would have read at
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import ezdxf
 import numpy as np
 import pytest
 
+from pitopt.config import SurfaceConfig
 from pitopt.io.dxf import read_surface, read_surface_metadata, read_surface_points, write_surface
+from pitopt.pipeline import load_elevation
 from pitopt.ui.onboard import inspect_surface
 
 X0, Y0 = 500_000.0, 9_150_000.0                  # real-world UTM, so a stray origin point would be far outside
@@ -159,3 +163,88 @@ def test_write_surface_preserves_crs_and_vertical_datum_header(tmp_path):
     pts = read_surface_points(str(path))
     assert pts.shape[1] == 3
     assert pts[:, 0].min() >= X0 - 1e-6 and pts[:, 1].min() >= Y0 - 1e-6
+
+
+def test_load_elevation_accepts_comment_header_in_surface_csv(tmp_path):
+    path = tmp_path / "surface.csv"
+    path.write_text("# CRS=EPSG:32748\nX,Y,Z\n0,0,10\n1,0,11\n0,1,12\n1,1,13\n")
+    elevation = load_elevation(SimpleNamespace(surface=SurfaceConfig(path=str(path), format="csv")))
+    assert elevation(np.array([0.5]), np.array([0.5]))[0] == pytest.approx(11.5)
+
+
+def write_triangles(path, faces):
+    doc = ezdxf.new("R2010")
+    for a, b, c in faces:
+        doc.modelspace().add_3dface([a, b, c, c])
+    doc.saveas(path)
+
+
+@pytest.mark.parametrize("kind", ["3dface", "mesh", "polyface"])
+def test_face_surface_uses_original_triangle_topology(tmp_path, kind):
+    vertices = [(X0, Y0, 0), (X0 + 3, Y0, 0), (X0 + 3, Y0 + 1, 10), (X0, Y0 + 2, 0)]
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    if kind == "3dface":
+        a, b, c, d = vertices
+        msp.add_3dface([a, b, d, d])
+        msp.add_3dface([b, c, d, d])
+    elif kind == "mesh":
+        mesh = msp.add_mesh()
+        with mesh.edit_data() as data:
+            data.vertices = vertices
+            data.faces = [(0, 1, 3), (1, 2, 3)]
+    else:
+        polyface = msp.add_polyface()
+        polyface.append_face([vertices[i] for i in (0, 1, 3)])
+        polyface.append_face([vertices[i] for i in (1, 2, 3)])
+        polyface.optimize()
+    path = tmp_path / f"{kind}.dxf"
+    doc.saveas(path)
+    assert read_surface(str(path))(np.array([X0 + 1]), np.array([Y0 + 0.8]))[0] == pytest.approx(0.0)
+
+
+def test_face_surface_uses_nearest_point_outside_mesh_hull(tmp_path):
+    path = tmp_path / "triangle.dxf"
+    write_triangles(path, [[(0, 0, 5), (1, 0, 6), (0, 1, 7)]])
+    assert read_surface(str(path))(np.array([2.0]), np.array([0.0]))[0] == pytest.approx(6.0)
+
+
+def test_face_surface_refuses_an_uncovered_hole_inside_mesh_hull(tmp_path):
+    path = tmp_path / "hole.dxf"
+    write_triangles(path, [
+        [(0, 0, 1), (1, 0, 1), (0, 1, 1)],
+        [(2, 1, 2), (2, 2, 2), (1, 2, 2)],
+    ])
+    with pytest.raises(ValueError, match="uncovered hole"):
+        read_surface(str(path))(np.array([1.0]), np.array([1.0]))
+
+
+@pytest.mark.parametrize("bad_face, message", [
+    ([(0, 0, 0), (1, 0, 0), (1, 0, 0)], "three distinct vertices"),
+    ([(0, 0, 0), (1, 0, np.nan), (0, 1, 0)], "non-finite vertex"),
+])
+def test_malformed_faces_are_rejected_with_a_clear_error(tmp_path, bad_face, message):
+    path = tmp_path / "invalid.dxf"
+    write_triangles(path, [bad_face])
+    with pytest.raises(ValueError, match=message):
+        read_surface(str(path))
+
+
+def test_face_surface_rejects_conflicting_z_at_duplicate_xy(tmp_path):
+    path = tmp_path / "conflicting.dxf"
+    write_triangles(path, [
+        [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        [(1, 0, 0), (0, 1, 0.5), (1, 1, 0)],
+    ])
+    with pytest.raises(ValueError, match="Conflicting surface elevations"):
+        read_surface(str(path))
+
+
+def test_face_surface_rejects_overlapping_triangles(tmp_path):
+    path = tmp_path / "overlap.dxf"
+    write_triangles(path, [
+        [(0, 0, 0), (2, 0, 0), (0, 2, 0)],
+        [(0, 0, 0), (2, 0, 0), (1, 0.2, 0)],
+    ])
+    with pytest.raises(ValueError, match="overlapping surface triangulation"):
+        read_surface(str(path))

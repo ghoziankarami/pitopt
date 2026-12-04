@@ -478,26 +478,59 @@ outputs/, dist/            generated, git-ignored
 
 Development: `make setup` (venv + editable install with test/dev extras), `make check` (ruff + pytest).
 
-## MCP server
+## MCP servers & Unified Orebit Ecosystem
+
+PitOpt provides **two** MCP entry points plus cross-app parity across the Orebit Mineral Intelligence Suite (`Orebit GeoAtlas` -> `Orebit GeoSuite` -> `Orebit PitOpt`):
+
+### 1. Headless Python stdio MCP (`pitopt.mcp_server`)
+
+Runs standalone without a browser UI:
 
 ```bash
 python -m pitopt.mcp_server
 ```
 
+Tools: `load_project`, `validate_loaded_project`, `set_product_price`, `set_costs`, `set_slope`, `set_revenue_factors`, `set_reserve_filter`, `run_pit_optimization`, `get_pit_report`, `get_reserve_statement`, `get_bench_summary`, `build_detail_design`, `reblock_model`, `import_geosuite_resource_csv`, `audit_provenance`.
+
+### 2. Opt-in Desktop UI Loopback HTTP MCP (`pitopt.ui.mcp_controller`)
+
+Bridges external MCP clients (`Claude Desktop`, `Cursor`, `Antigravity`, `Codex`) directly to the live `window.OrebitCommands` (`window.PitOptCommands`) registry in the active local PitOpt desktop/browser tab:
+
+- **Off by default** and disabled (`403`) in public demo mode.
+- Binds exclusively to `127.0.0.1:<port>/mcp` (JSON-RPC 2.0 `initialize`, `ping`, `tools/list`, `tools/call`).
+- Protected by a 256-bit Bearer token (`hmac.compare_digest`), loopback `Host` verification, `Origin`/`Sec-Fetch-Site` rejection (`403`, zero CORS headers), sliding-window rate limiting (`429`), and body size cap (`413`).
+- Enable from **Kelola proyek -> Server MCP Lokal** in the local UI to copy the ready-to-paste `mcpServers` snippet.
+
+### 3. Unified Orebit Suite `mcpServers` Configuration
+
+Connect all three Orebit open-source engineering tools in a single client configuration for end-to-end exploration -> resource -> reserve workflows:
+
 ```json
 {
   "mcpServers": {
-    "pit-optimizer": {
-      "command": "/absolute/path/to/pit-optimization-mcp/.venv/bin/python",
+    "orebit-geoatlas": {
+      "command": "/absolute/path/to/orebit-geoatlas/.venv/bin/python",
+      "args": ["-m", "pipeline.mcp_server"]
+    },
+    "orebit-geosuite": {
+      "url": "http://127.0.0.1:<geosuite-port>/mcp",
+      "headers": {
+        "Authorization": "Bearer <geosuite-token>"
+      }
+    },
+    "orebit-pitopt": {
+      "command": "/absolute/path/to/pitopt/.venv/bin/python",
       "args": ["-m", "pitopt.mcp_server"]
+    },
+    "orebit-pitopt-desktop": {
+      "url": "http://127.0.0.1:<pitopt-mcp-port>/mcp",
+      "headers": {
+        "Authorization": "Bearer <pitopt-mcp-token>"
+      }
     }
   }
 }
 ```
-
-Tools: `load_project`, `set_product_price`, `set_costs`, `set_slope`,
-`set_revenue_factors`, `run_pit_optimization`, `get_pit_report`,
-`get_bench_summary`.
 
 ## Validation
 

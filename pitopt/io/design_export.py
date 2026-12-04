@@ -96,6 +96,8 @@ def provenance(detail: DesignDetail, cfg: ProjectConfig, shell: dict) -> dict:
         "engine": f"pit-design-engine 0.1 · pitopt {__version__}",
         "generated": datetime.now().astimezone().isoformat(timespec="minutes"),
         "sourceShell": {**shell, "sha256": detail.shell_sha256},
+        "crs": cfg.block_model.crs,
+        "verticalDatum": cfg.block_model.vertical_datum,
         "optimizationSlopeDeg": cfg.slope.overall_angle_deg,
         "parameters": parameters(cfg),
         "validation": {"shapeFit": by.get("shape_fit"), "ira": by.get("ira"), "osa": by.get("osa"),
@@ -113,6 +115,12 @@ def _new_doc(prov: dict, title: str):
             "PD_SHELL_SHA256": prov["sourceShell"]["sha256"], "PD_SLOPE_OPT_DEG": f"{prov['optimizationSlopeDeg']:g}",
             "PD_SIGNED_BY_CP": "false", **{f"PD_VALIDATION_{k.upper()}": str(v) for k, v in prov["validation"].items()},
             "PD_ASSUMPTIONS": str(sum(p["source"] == "ASUMSI" for p in prov["parameters"]))}
+    if prov.get("crs"):
+        tags["CRS"] = str(prov["crs"])
+        tags["PD_CRS"] = str(prov["crs"])
+    if prov.get("verticalDatum"):
+        tags["VERTICAL_DATUM"] = str(prov["verticalDatum"])
+        tags["PD_VERTICAL_DATUM"] = str(prov["verticalDatum"])
     for tag, value in tags.items():
         doc.header.custom_vars.append(tag, value)
     return doc
@@ -171,7 +179,10 @@ def write_sectors_dxf(detail: DesignDetail, path: Path, prov: dict) -> Path:
     doc = _new_doc(prov, path.name)
     msp = doc.modelspace()
     doc.layers.add("PD_SECTOR")
-    (cx, cy), top, _ = wall_tables(detail.stack)
+    (cx, cy), top, _ = wall_tables(
+        detail.stack,
+        multi_part="primary_lobe" if (detail.ramp is not None and detail.ramp.secondary_lobes) else "strict",
+    )
     rl = detail.stack.benches[0].crest_rl
     for sector in detail.sectors:
         if len(detail.sectors) > 1:
@@ -229,6 +240,7 @@ def document(detail: DesignDetail, cfg: ProjectConfig, shell: dict) -> dict:
             "entry_azimuth_deg": ramp.entry_azimuth_deg, "entry_defaulted": ramp.entry_defaulted,
             "reversals_at_bench": ramp.reversals,
             "measured_grade_pct": {str(k): v for k, v in ramp.grade_by_bench().items()},
+            **({"secondary_lobes": list(ramp.secondary_lobes)} if ramp.secondary_lobes else {}),
         },
         "reconciliation": None if recon is None else {
             "shell": _tally(recon.shell), "raster_design": recon.raster, "practical_design": _tally(recon.design),
@@ -338,6 +350,11 @@ def write_all(detail: DesignDetail, cfg: ProjectConfig, out_dir: Path, name: str
             by_bench.to_excel(book, sheet_name="By bench", index=False)
             validation_table(detail).to_excel(book, sheet_name="Validation", index=False)
             sector_table(detail).to_excel(book, sheet_name="Sectors", index=False)
-            pd.DataFrame(prov["parameters"]).to_excel(book, sheet_name="Parameters", index=False)
+            parameter_rows = pd.DataFrame(prov["parameters"])
+            metadata_rows = pd.DataFrame([
+                {"id": "block_model.crs", "value": cfg.block_model.crs, "source": "INPUT"},
+                {"id": "block_model.vertical_datum", "value": cfg.block_model.vertical_datum, "source": "INPUT"},
+            ])
+            pd.concat([metadata_rows, parameter_rows], ignore_index=True).to_excel(book, sheet_name="Parameters", index=False)
         written["design_reconciliation_xlsx"] = str(xlsx)
     return written

@@ -46,7 +46,44 @@ export function render() {
       <p class="howto"><b>Cara baca:</b> pit final <b>tetap</b>, hanya dinilai ulang pada harga lain — berbeda dari RAF, yang mengoptimasi ulang pit di tiap harga.</p>
       <div class="chart">${r.sensitivity ? sensitivity(r.sensitivity, { w: 460, h: 320 }) : `<div class="empty">Sensitivitas tidak dihitung di skenario ini.</div>`}</div>
       <div class="legend"><span class="li"><i class="ln" style="border-color:var(--accent)"></i>NPV rencana</span><span class="li"><i class="box" style="background:var(--bad-fill)"></i>Zona NPV negatif</span></div></div>
-  </div></div>`;
+  </div>
+  ${r.reserve_statement ? renderReserveCard(r.reserve_statement, prods) : ""}
+</div>`;
+}
+
+function renderReserveCard(rs, prods) {
+  const wf = rs.waterfall || {};
+  const cats = (rs.scheduled_lom?.categories || rs.shell?.categories || []);
+  const pNames = prods.map(([n]) => n);
+  return `<div class="card" style="margin-top:16px">
+    <div class="cardhead">
+      <h2>Pernyataan Cadangan Mineral &amp; Rekonsiliasi (Basis JORC / KCMI)</h2>
+      <span class="lbl">luas bukaan shell ${fmt(wf.pit_shell_area_ha, 2)} ha · rencana LoM ${fmt(wf.scheduled_lom_area_ha, 2)} ha</span>
+    </div>
+    <p class="howto"><b>Konversi teraudit:</b> Terukur → Terbukti (Proved)${rs.downgraded_measured_to_probable ? " (diturunkan ke Probable)" : ""}, Tertunjuk → Terkira (Probable), Tereka (Inferred) → Waste di dalam pit (0 cadangan). Kadar ROM sudah mencakup dilusi.</p>
+    <div style="overflow:auto">
+      <table class="t">
+        <thead>
+          <tr>
+            <th class="l">Kategori</th>
+            <th>Luas (ha)</th>
+            <th>In-Situ (Mt)</th>
+            <th>ROM Terdilusi (Mt)</th>
+            ${pNames.map((n) => `<th><span>Kadar ROM</span> <span class="num">${esc(n)}</span></th><th><span>Terambil</span> <span class="num">${esc(n)}</span> <span>(t)</span></th>`).join("")}
+          </tr>
+        </thead>
+        <tbody>
+          ${cats.map((c) => `<tr class="${c.category === "Total" ? "tot" : ""}">
+            <td class="l"><b>${esc(c.category)}</b></td>
+            <td class="num">${fmt(c.area_ha, 2)}</td>
+            <td class="num">${mt(c.insitu_tonnes)}</td>
+            <td class="num">${mt(c.rom_tonnes)}</td>
+            ${pNames.map((n) => `<td class="num">${fmt(c.rom_grades?.[n] ?? 0, 3)}</td><td class="num">${fmtInt(c.payable_tonnes?.[n] ?? 0)}</td>`).join("")}
+          </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>
+  </div>`;
 }
 
 A.exportKind = (el) => {

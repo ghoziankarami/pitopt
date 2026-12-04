@@ -434,6 +434,285 @@ def test_domain_geometries_computes_per_domain_berm_widths_from_cot_difference()
     assert geoms["weak"].berm_width > geoms["strong"].berm_width
 
 
+def test_stratified_shell_uses_vertical_envelope_and_removes_lateral_cliffs():
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-100.0, 101.0, 20.0)):
+        for gj, y in enumerate(np.arange(-100.0, 101.0, 20.0)):
+            lower = "weak" if y > 0 else "strong"
+            for z, dom in ((5.0, lower), (15.0, "weak")):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom})
+    blocks = pd.DataFrame(rows)
+    mined = (blocks["z"] == 5.0) & (blocks["x"] == 0.0) & blocks["y"].isin([-40.0, 40.0])
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 20.0), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    geoms = domain_geometries(45.0, 10.0, 70.0, None, {"weak": 35.0, "strong": 50.0})
+    shell = pit_shell(blocks, mined.to_numpy(), grid, geom, geoms, stratified_domains=True)
+
+    ix = int(np.argmin(np.abs(grid.xs)))
+    north = int(np.argmin(np.abs(grid.ys - 70.0)))
+    south = int(np.argmin(np.abs(grid.ys + 70.0)))
+    assert shell[ix, north] == pytest.approx(shell[ix, south], abs=1e-9)
+    # Independent piecewise oracle at d=20 m: first face + berm, then weak face.
+    weak = geoms["weak"]
+    distance = float(grid.ys[north] - 50.0)  # source raster reaches the edge of its 20 m block column
+    expected = 10.0 + min(10.0, max(0.0, (distance - weak.face_run - weak.berm_width) *
+                                    math.tan(math.radians(weak.face_angle_deg))))
+    assert shell[ix, north] == pytest.approx(expected, abs=1e-9)
+    # The previous floor-domain-only algorithm misses the upper weak layer.
+    legacy = pit_shell(blocks, mined.to_numpy(), grid, geom, geoms)
+    assert legacy[ix, south] != pytest.approx(expected, abs=1e-9)
+    farther = int(np.argmin(np.abs(grid.ys - 100.0)))
+    nearer = int(np.argmin(np.abs(grid.ys - 80.0)))
+    assert shell[ix, farther] > shell[ix, nearer]  # no artificial flat cap beyond topography
+
+
+def test_stratified_homogeneous_profile_matches_plain_shell_above_topography():
+    from pitopt.core.design import design_grid, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-40.0, 41.0, 20.0)):
+        for gj, y in enumerate(np.arange(-40.0, 41.0, 20.0)):
+            for z in (5.0, 15.0, 25.0, 35.0):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": "same"})
+    blocks = pd.DataFrame(rows)
+    mined = (blocks["x"] == 0.0) & (blocks["y"] == 0.0) & blocks["z"].isin([5.0, 15.0])
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 40.0), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    plain = pit_shell(blocks, mined.to_numpy(), grid, geom)
+    stratified = pit_shell(blocks, mined.to_numpy(), grid, geom, {"same": geom}, stratified_domains=True)
+    np.testing.assert_allclose(stratified, plain, rtol=0.0, atol=1e-12)
+
+
+def test_stratified_unlisted_domains_use_explicit_overall_geometry():
+    from pitopt.core.design import design_grid, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-40.0, 41.0, 20.0)):
+        for gj, y in enumerate(np.arange(-40.0, 41.0, 20.0)):
+            for z in (5.0, 15.0, 25.0):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": "DEFAULT"})
+    blocks = pd.DataFrame(rows)
+    mined = (blocks["x"] == 0.0) & (blocks["y"] == 0.0) & (blocks["z"] == 5.0)
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 30.0), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    plain = pit_shell(blocks, mined.to_numpy(), grid, geom)
+    stratified = pit_shell(blocks, mined.to_numpy(), grid, geom,
+                           {"CONFIGURED": geom}, stratified_domains=True)
+    np.testing.assert_allclose(stratified, plain, rtol=0.0, atol=1e-12)
+
+
+def test_stratified_shell_changes_geometry_at_a_mid_bench_domain_contact():
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-100.0, 101.0, 20.0)):
+        for gj, y in enumerate(np.arange(-100.0, 101.0, 20.0)):
+            for z, dom in ((5.0, "strong"), (15.0, "weak"), (25.0, "weak")):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom})
+    blocks = pd.DataFrame(rows)
+    mined = (blocks["x"] == 0.0) & (blocks["y"] == 0.0) & (blocks["z"] == 5.0)
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 30.0), cell=2.0)
+    geom = bench_geometry(45.0, 15.0, 70.0, None)
+    geoms = domain_geometries(45.0, 15.0, 70.0, None, {"weak": 35.0, "strong": 50.0})
+    shell = pit_shell(blocks, mined.to_numpy(), grid, geom, geoms, stratified_domains=True)
+    ix, iy = int(np.argmin(np.abs(grid.xs))), int(np.argmin(np.abs(grid.ys - 20.0)))
+
+    # The RL 0-15 bench interval intersects both z=[0,10] strong and [10,20] weak cells.
+    # Its conservative geometry is weak across the whole interval, including this mid-bench contact.
+    weak = geoms["weak"]
+    distance = 20.0
+    expected = min(15.0, max(0.0, (distance - weak.face_run) * math.tan(math.radians(weak.face_angle_deg))))
+    assert shell[ix, iy] == pytest.approx(expected, abs=1e-9)
+
+
+def test_stratified_shell_handles_reverse_domain_transition_above_midbench():
+    from scipy import ndimage
+
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-100.0, 101.0, 20.0)):
+        for gj, y in enumerate(np.arange(-100.0, 101.0, 20.0)):
+            for z, dom in ((5.0, "weak"), (15.0, "strong"), (25.0, "strong")):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom})
+    blocks = pd.DataFrame(rows)
+    mined = (blocks["x"] == 0.0) & (blocks["y"] == 0.0) & (blocks["z"] == 5.0)
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 30.0), cell=2.0)
+    geom = bench_geometry(45.0, 15.0, 70.0, None)
+    geoms = domain_geometries(45.0, 15.0, 70.0, None, {"weak": 35.0, "strong": 50.0})
+    shell = pit_shell(blocks, mined.to_numpy(), grid, geom, geoms, stratified_domains=True)
+    ix = int(np.argmin(np.abs(grid.xs)))
+    iy = int(np.argmin(np.abs(grid.ys - 34.0)))
+    source_nodes = ((grid.cell_i[:, None] == int(blocks.loc[blocks["x"] == 0.0, "gi"].iloc[0])) &
+                    (grid.cell_j[None, :] == int(blocks.loc[blocks["y"] == 0.0, "gj"].iloc[0])))
+    distance = float(ndimage.distance_transform_edt(~source_nodes, sampling=2.0)[ix, iy])
+    weak, strong = geoms["weak"], geoms["strong"]
+    first_bench_run = weak.face_run + weak.berm_width
+    expected = 15.0 + min(15.0, max(0.0, (distance - first_bench_run) *
+                                    math.tan(math.radians(strong.face_angle_deg))))
+    assert shell[ix, iy] == pytest.approx(expected, abs=1e-9)
+
+
+def test_stratified_shell_rejects_missing_domain_coverage_below_topography():
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    blocks = pd.DataFrame([{"x": 0.0, "y": 0.0, "z": z, "gi": 0, "gj": 0,
+                            "dx": 10.0, "dy": 10.0, "dz": 10.0, "domain": "weak"}
+                           for z in (5.0, 25.0)])
+    mined = np.array([True, False])
+    grid = design_grid(blocks, elevation=lambda x, y: np.full_like(x, 30.0), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    geoms = domain_geometries(45.0, 10.0, 70.0, None, {"weak": 35.0})
+    with pytest.raises(ValueError, match="vertical coverage gap"):
+        pit_shell(blocks, mined, grid, geom, geoms, stratified_domains=True)
+
+
+def test_stratified_shell_requires_preclip_domain_model_for_partial_surface_block():
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-40.0, 41.0, 20.0)):
+        for gj, y in enumerate(np.arange(-40.0, 41.0, 20.0)):
+            for z, dom in ((5.0, "strong"), (15.0, "weak")):
+                rows.append({"x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                             "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom})
+    source = pd.DataFrame(rows)
+    clipped = source.loc[source["z"] <= 5.0].reset_index(drop=True)
+    mined = (clipped["x"] == 0.0) & (clipped["y"] == 0.0)
+    grid = design_grid(clipped, elevation=lambda x, y: np.full_like(x, 12.0), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    geoms = domain_geometries(45.0, 10.0, 70.0, None, {"weak": 35.0, "strong": 50.0})
+
+    with pytest.raises(ValueError, match="does not reach topography"):
+        pit_shell(clipped, mined.to_numpy(), grid, geom, geoms, stratified_domains=True)
+    surface = pit_shell(clipped, mined.to_numpy(), grid, geom, geoms,
+                        stratified_domains=True, domain_model=source)
+    assert np.isfinite(surface).any()
+
+
+def test_domain_geometries_rejects_explicit_berm_that_exceeds_domain_slope():
+    from pitopt.core.design import domain_geometries
+
+    with pytest.raises(ValueError, match="steeper than its configured"):
+        domain_geometries(45.0, 10.0, 70.0, 0.0, {"weak": 35.0})
+
+
+def test_stratified_three_layer_analytical_radii_and_preclip_coverage():
+    from pitopt.core.design import design_grid, domain_geometries, pit_shell
+
+    rows = []
+    for gi, x in enumerate(np.arange(-120.0, 121.0, 20.0)):
+        for gj, y in enumerate(np.arange(-120.0, 121.0, 20.0)):
+            # Floor column (0, 0) is strong everywhere below z=20; off-floor columns introduce
+            # medium (40 deg) in RL [0, 10] and weak (30 deg) in RL [10, 20].
+            d0 = "medium" if (x == 40.0 and y == 0.0) else "strong"
+            d1 = "weak" if (x == 60.0 and y == 60.0) else "strong"
+            for z, dom in ((5.0, d0), (15.0, d1), (25.0, "strong")):
+                rows.append({
+                    "x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                    "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom,
+                })
+    source = pd.DataFrame(rows)
+    # Clip at z <= 15 so the top layer (z=25, RL [20, 30]) is absent from clipped blocks
+    # even though flat topography is at RL 22.0.
+    clipped = source.loc[source["z"] <= 15.0].reset_index(drop=True)
+    mined = (clipped["x"] == 0.0) & (clipped["y"] == 0.0) & (clipped["z"] == 5.0)
+    grid = design_grid(clipped, elevation=lambda x, y: np.full_like(x, 22.0, dtype=float), cell=2.0)
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    geoms = domain_geometries(45.0, 10.0, 70.0, None, {"weak": 30.0, "medium": 40.0, "strong": 50.0})
+
+    with pytest.raises(ValueError, match="does not reach topography"):
+        pit_shell(clipped, mined.to_numpy(), grid, geom, geoms, stratified_domains=True)
+
+    shell = pit_shell(
+        clipped, mined.to_numpy(), grid, geom, geoms,
+        stratified_domains=True, domain_model=source,
+    )
+    med, weak, strong = geoms["medium"], geoms["weak"], geoms["strong"]
+    tan_face = math.tan(math.radians(70.0))
+    ix = int(np.argmin(np.abs(grid.xs)))
+
+    # Floor block x,y in [-10, 10] maps to grid nodes [-9, 9]; distance along x=0, y>9 is y - 9.
+    # Band 0 (RL [0, 10], medium 40 deg): d = 6.0 lies on berm (face_run ~3.64 < 6.0 < bench_run ~11.92)
+    iy_b0_berm = int(np.argmin(np.abs(grid.ys - 15.0)))
+    assert shell[ix, iy_b0_berm] == pytest.approx(10.0, abs=1e-9)
+
+    # Band 1 (RL [10, 20], weak 30 deg): d = 14.0 lies on bench 1 face; d = 24.0 lies on weak berm
+    iy_b1_face = int(np.argmin(np.abs(grid.ys - 23.0)))
+    expected_b1_face = 10.0 + (14.0 - med.bench_run) * tan_face
+    assert shell[ix, iy_b1_face] == pytest.approx(expected_b1_face, abs=1e-9)
+
+    iy_b1_berm = int(np.argmin(np.abs(grid.ys - 33.0)))
+    assert shell[ix, iy_b1_berm] == pytest.approx(20.0, abs=1e-9)
+
+    # Band 2 (RL [20, 30], strong 50 deg from pre-clip domain_model): d = 32.0 lies on bench 2 face
+    iy_b2_face = int(np.argmin(np.abs(grid.ys - 41.0)))
+    r2_start = med.bench_run + weak.bench_run
+    expected_b2_face = 20.0 + (32.0 - r2_start) * tan_face
+    assert shell[ix, iy_b2_face] == pytest.approx(expected_b2_face, abs=1e-9)
+
+    # Bench 2 berm ends at r3_start = r2_start + strong.bench_run; beyond that, bench 3 rises
+    r3_start = r2_start + strong.bench_run
+    iy_b3_face = int(np.argmin(np.abs(grid.ys - 49.0)))  # d = 40.0 > r3_start (~37.63)
+    expected_b3_face = 30.0 + (40.0 - r3_start) * tan_face
+    assert shell[ix, iy_b3_face] == pytest.approx(expected_b3_face, abs=1e-9)
+
+
+def test_stratified_shell_handles_sloping_topography_above_centroid_clipped_column():
+    from pitopt.core.design import _stratified_domain_profile, design_grid, domain_geometries, pit_shell
+
+    def elevation(x, y):
+        return 18.0 + 4.0 * np.maximum(0.0, 1.0 - np.hypot(x - 7.5, y - 7.5) / 10.0)
+
+    rows = []
+    for gi, x in enumerate(np.arange(-120.0, 121.0, 20.0)):
+        for gj, y in enumerate(np.arange(-120.0, 121.0, 20.0)):
+            topo_c = float(elevation(np.array([x]), np.array([y]))[0])
+            for z in (5.0, 15.0, 25.0):
+                if z <= topo_c + 5.0:
+                    dom = "weak" if (x == 0.0 and y == 0.0 and z == 15.0) else "strong"
+                    rows.append({
+                        "x": x, "y": y, "z": z, "gi": gi, "gj": gj,
+                        "dx": 20.0, "dy": 20.0, "dz": 10.0, "domain": dom,
+                    })
+    blocks = pd.DataFrame(rows)
+    mined = ((blocks["x"] == 0.0) & (blocks["y"] == 0.0) & (blocks["z"] == 5.0)).to_numpy()
+    grid = design_grid(blocks, elevation=elevation, cell=5.0)
+
+    col_0 = blocks.loc[(blocks["x"] == 0.0) & (blocks["y"] == 0.0)]
+    top_face = float(col_0["z"].max() + 5.0)
+    gi0_col, gj0_col = int(col_0["gi"].iloc[0]), int(col_0["gj"].iloc[0])
+    subcell_max = float(grid.topo[np.ix_(grid.cell_i == gi0_col, grid.cell_j == gj0_col)].max())
+    assert top_face >= float(elevation(np.array([0.0]), np.array([0.0]))[0])
+    assert subcell_max > top_face
+
+    geom = bench_geometry(45.0, 10.0, 70.0, None)
+    geoms = domain_geometries(45.0, 10.0, 70.0, None, {"weak": 30.0, "strong": 50.0})
+
+    starts, ends, profile, max_topo = _stratified_domain_profile(blocks, blocks, grid, geoms, geom)
+    assert max_topo == pytest.approx(22.0)
+    assert starts[-1] == pytest.approx(10.0)
+    assert ends[-1] == pytest.approx(22.0)
+    assert profile[-1] == geoms["weak"]
+
+    shell = pit_shell(blocks, mined, grid, geom, geoms, stratified_domains=True)
+    ix = int(np.argmin(np.abs(grid.xs - 2.5)))
+    iy = int(np.argmin(np.abs(grid.ys - 47.5)))  # d = 40.0 sits on bench 2's weak berm, not bench 3
+    assert shell[ix, iy] == pytest.approx(30.0, abs=1e-9)
+
+    missing_top = blocks.loc[~((blocks["x"] == 0.0) & (blocks["y"] == 0.0) & (blocks["z"] == 15.0))].reset_index(drop=True)
+    missing_mined = ((missing_top["x"] == 0.0) & (missing_top["y"] == 0.0) & (missing_top["z"] == 5.0)).to_numpy()
+    with pytest.raises(ValueError, match="does not reach topography"):
+        pit_shell(missing_top, missing_mined, grid, geom, geoms, stratified_domains=True)
+
+
 def test_pit_shell_with_domain_geometries_dilates_gentler_domain_wider():
     from pitopt.core.design import design_grid, domain_geometries, pit_shell
 
@@ -476,3 +755,28 @@ def test_resolve_sectors_maps_domain_angles_and_respects_manual_override():
     manual_sectors, _ = resolve_sectors(manual, 45.0, domain_angles={"weak": 35.0, "strong": 50.0}, blocks=blocks, in_pit=in_pit)
     assert [s.name for s in manual_sectors] == ["Manual"]
     assert manual_sectors[0].ira_deg == pytest.approx(45.0)
+
+
+def test_shell_constrained_stack_respects_double_bench_berm_spacing_and_section_at():
+    from pitopt.core.design_detail.stack import build_shell_constrained_stack
+
+    d = detail(H=10.0, face=70.0, anchor="shell", berm=BermConfig(method="manual", width=6.0), berm_every_n_benches=2)
+    sectors, _ = resolve_sectors(d, 40.0)
+    run = sectors[0].face_run
+    footprints = [circle(50.0), circle(40.0), circle(80.0), circle(70.0)]
+    stack = build_shell_constrained_stack(footprints, 1000.0, 4, sectors, d.detail)
+    assert stack.anchor == "shell"
+    assert [b.index for b in stack.benches] == [1, 2, 3, 4]
+    bottom_to_top = list(reversed(stack.benches))
+    # k=1 (no berm after bench 0): toe_1 == crest_0
+    assert bottom_to_top[1].toe.area == pytest.approx(bottom_to_top[0].crest.area, rel=1e-3)
+    # k=2: shell_footprints[2] (R=80) is wider than min_toe, so bench 2 toe expands to R=80
+    assert bottom_to_top[2].toe.area == pytest.approx(math.pi * 80.0**2, rel=2e-3)
+    # section_at mid-bench lies strictly between bench.toe and bench.crest
+    for b in stack.benches:
+        mid = stack.section_at(0.5 * (b.toe_rl + b.crest_rl))
+        assert b.crest.buffer(1e-2).contains(mid)
+        assert mid.buffer(1e-2).contains(b.toe)
+        assert b.toe.area < mid.area < b.crest.area
+    # bench 0 crest radius = 50 + run
+    assert bottom_to_top[0].crest.area == pytest.approx(math.pi * (50.0 + run) ** 2, rel=2e-3)

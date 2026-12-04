@@ -16,13 +16,15 @@ data stays on it.
 ![PitOpt results summary for the synthetic porphyry example](docs/images/screenshot-summary.png)
 
 **[Open the live workspace →](https://pitopt.orebit.id/demo)** (synthetic case study, read-only, no sign-up)
+&nbsp;·&nbsp; **[Demo vs Local matrix →](docs/FEATURE-MATRIX.md)**
+&nbsp;·&nbsp; **[MineLib real-data tutorial →](docs/TUTORIAL.md)**
 &nbsp;·&nbsp; **[Install it locally →](#install)**
 
 ## Features
 
 - **Exact ultimate-pit optimisation.** Every shell is a maximum closure solved
-  with NetworkX preflow-push and cross-checked against an independent max-flow
-  solver and brute force.
+  with SciPy Dinic max-flow (`scipy_dinic`) and cross-checked against NetworkX
+  preflow-push and brute force.
 - **Strategic workflow.** Nested RF shells, best- and worst-case NPV, final pit
   selection, pushbacks, a capacity-constrained schedule, and price sensitivity.
 - **Detailed design.** Benches, berms and ramps per geotechnical sector, checked
@@ -30,8 +32,10 @@ data stays on it.
 - **Your data, as delivered.** Map CSV column names from common exports (Surpac,
   Datamine, Vulcan, GEMS, Leapfrog); multi-product and by-product economics;
   `pitopt reblock` regularises sub-celled models.
-- **Desktop web app, CLI, and MCP.** A local browser app in English or Indonesian,
-  a `pitopt` command for scripting, and an optional MCP server for AI assistants.
+- **Desktop app, AI chat, CLI, and MCP.** Native desktop installers (macOS `.dmg`
+  and Windows `Setup.exe`, no Python required), a local browser app in English or
+  Indonesian with optional AI Chat (1-click OpenRouter Free, BYOK, or local
+  Ollama/LM Studio), a `pitopt` CLI, and an optional local MCP server.
 
 <details>
 <summary>More screenshots</summary>
@@ -42,23 +46,33 @@ data stays on it.
 
 ## Install
 
-You need **Python 3.10 or newer** and **Git**. Check with `python3 --version`
-(on Windows, `py -3 --version`). Full steps for each platform are in
+### Desktop App (Recommended, No Python Required)
+
+Download the latest standalone build from [GitHub Releases](https://github.com/ghoziankarami/pitopt/releases):
+
+- **macOS (Apple Silicon / Intel):** open `PitOpt-macos-*.dmg`, drag **PitOpt** to Applications, then right-click -> **Open** on first launch.
+- **Windows (x64):** run `PitOpt-Setup-windows-x64.exe` (installs per-user without Admin privileges; click **More info -> Run anyway** if SmartScreen prompts).
+
+The desktop app opens in a native window (`pywebview`), bundles verified sample datasets (`openpit_gold` Au-Ag and `openpit_nickel` Ni-Co from [orebit-datasets](https://github.com/ghoziankarami/orebit-datasets)), and stores your own projects in `~/PitOpt/projects/`.
+
+### From Source (Python 3.10+ & Git)
+
+Check with `python3 --version` (on Windows, `py -3 --version`). Full steps for each platform are in
 [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
-**Windows** — in PowerShell or Command Prompt, from the folder where you want PitOpt:
+**Windows** (in PowerShell or Command Prompt, from the folder where you want PitOpt):
 
 ```bat
 git clone https://github.com/ghoziankarami/pitopt.git && cd pitopt && PitOpt.bat
 ```
 
-**macOS** — in Terminal:
+**macOS** (in Terminal):
 
 ```bash
 git clone https://github.com/ghoziankarami/pitopt.git && cd pitopt && bash PitOpt.command
 ```
 
-**Linux** — in a terminal:
+**Linux** (in a terminal):
 
 ```bash
 git clone https://github.com/ghoziankarami/pitopt.git && cd pitopt && bash scripts/start_ui.sh
@@ -95,6 +109,8 @@ fully commented template.
 | Document | Contents |
 |---|---|
 | [INSTALLATION.md](docs/INSTALLATION.md) | Install steps per platform, troubleshooting, optional extras |
+| [FEATURE-MATRIX.md](docs/FEATURE-MATRIX.md) | Web demo vs local install matrix across all 23 views &amp; demo warning guide (ID / EN) |
+| [TUTORIAL.md](docs/TUTORIAL.md) | Step-by-step walkthrough on real public MineLib `marvin` Cu-Au data (ID / EN) |
 | [TECHNICAL.md](docs/TECHNICAL.md) | Outputs, configuration, block valuation, workflow, design, verification, CLI and MCP reference |
 | [METODOLOGI.md](docs/METODOLOGI.md) | Calculation rules end to end with a worked example (Indonesian) |
 | [RELEASE_AUDIT.md](docs/RELEASE_AUDIT.md) | Release audit and known numerical limitations |

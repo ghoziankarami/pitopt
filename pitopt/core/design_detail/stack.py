@@ -19,12 +19,13 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import shapely
 from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 
 from ..cancel import CancelToken
 from .config import DesignDetailConfig
-from .offset import azimuth_profile, offset
+from .offset import _areal, azimuth_profile, offset
 from .parameters import SectorGeometry
 
 MAX_BENCHES = 200         # a guard against a mistyped bench height, not a design limit
@@ -72,6 +73,13 @@ class BenchStack:
         if bench is None:
             return Polygon()
         fraction = (rl - bench.toe_rl) / bench.height
+        if self.anchor == "shell":
+            if fraction <= 1e-9:
+                return bench.toe
+            if fraction >= 1.0 - 1e-9:
+                return bench.crest
+            offsets = [fraction * s.face_run for s in self.sectors]
+            return ring_outline(bench.toe, self.sectors, offsets, self.config, grow=True)[0]
         offsets = [bench.toe_offsets[s.name] + fraction * (bench.crest_offsets[s.name] - bench.toe_offsets[s.name])
                    for s in self.sectors]
         return ring_outline(self.anchor_outline, self.sectors, offsets, self.config, grow=self.anchor == "floor")[0]
@@ -154,6 +162,77 @@ def build_bench_stack(anchor_outline: BaseGeometry, anchor_rl: float, n_benches:
             break
         bench = Bench(n_benches - k if grow else k + 1, crest_rl, toe_rl, crest, toe, crest_off, toe_off)
         built.append(bench)
+        if on_bench is not None:
+            on_bench(bench, len(built))
+
+    ordered = sorted(built, key=lambda b: -b.crest_rl)
+    for i, bench in enumerate(ordered, start=1):
+        bench.index = i
+    stack.benches = ordered
+    if mitre_dropped:
+        stack.warnings.append("mitre join needs one distance all round; the sector boundaries use round joins instead")
+    return stack
+
+
+def build_shell_constrained_stack(
+    shell_footprints: list[BaseGeometry],
+    floor_rl: float,
+    n_benches: int,
+    sectors: list[SectorGeometry],
+    config: DesignDetailConfig,
+    on_bench: Callable[[Bench, int], None] | None = None,
+    cancel: CancelToken | None = None,
+) -> BenchStack:
+    """Build `n_benches` benches upward from `floor_rl`, honouring each elevation's shell footprint while
+    stepping outward from the bench below by the catch berm so walls never overhang."""
+    heights = {s.bench_height for s in sectors}
+    if len(heights) != 1:
+        raise ValueError("sectors with different bench heights are not supported: benches must share elevations")
+    height = heights.pop()
+    if not shell_footprints or shell_footprints[0].is_empty:
+        raise ValueError("the floor shell footprint is empty: nothing to build a pit from")
+
+    stack = BenchStack([], "shell", floor_rl, sectors, anchor_outline=shell_footprints[0], config=config)
+    face_runs = [s.face_run for s in sectors]
+    mitre_dropped = False
+    built: list[Bench] = []
+    prev_crest: BaseGeometry | None = None
+
+    for k in range(n_benches):
+        if cancel is not None:
+            cancel.check()
+        if k == 0:
+            toe = shell_footprints[0]
+            v_berm = False
+        else:
+            assert prev_crest is not None
+            berm_offsets = [s.crest_offset(k) - s.toe_offset(k - 1) for s in sectors]
+            if max(berm_offsets) > 0:
+                min_toe, v_berm = ring_outline(prev_crest, sectors, berm_offsets, config, grow=True)
+            else:
+                min_toe, v_berm = prev_crest, False
+            if k < len(shell_footprints) and not shell_footprints[k].is_empty:
+                toe = shapely.union_all([min_toe, shell_footprints[k]])
+                if not toe.is_valid:
+                    toe = toe.buffer(0)
+                toe = _areal(toe)
+            else:
+                toe = min_toe
+        crest, v_crest = ring_outline(toe, sectors, face_runs, config, grow=True)
+        mitre_dropped |= (v_berm or v_crest) and config.join_style == "mitre"
+        toe_rl = floor_rl + k * height
+        crest_rl = floor_rl + (k + 1) * height
+        bench = Bench(
+            n_benches - k,
+            crest_rl,
+            toe_rl,
+            crest,
+            toe,
+            {s.name: s.toe_offset(k) for s in sectors},
+            {s.name: s.crest_offset(k) for s in sectors},
+        )
+        built.append(bench)
+        prev_crest = crest
         if on_bench is not None:
             on_bench(bench, len(built))
 

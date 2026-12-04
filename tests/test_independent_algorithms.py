@@ -805,3 +805,176 @@ def test_scipy_dinic_nested_shells_performance_and_equivalence():
     assert in_pit.any()
     assert not np.any(in_pit[arcs[:, 0]] & ~in_pit[arcs[:, 1]])
     assert report["blocks"].is_monotonic_increasing
+
+
+def test_polymetallic_per_product_grade_basis_domain_metallurgy_total_mining_and_cutoffs():
+    """Analytical hand oracle for:
+    - per-product grade_basis (CU_PCT in mass_percent + AU_GPT in gpt),
+    - domain_recovery & washing_recovery,
+    - domain_processing_cost_per_tonne,
+    - breakeven_cutoff_grades (with & without rehabilitation, e.g. mineral sands review check),
+    - total_mining vs selective destination routing,
+    - CAPEX Year-0, IRR, and Payback Period (financial_metrics).
+    """
+    from pitopt.config import EconomicsConfig, ProductConfig
+    from pitopt.core.economics import breakeven_cutoff_grades, marginal_cutoff_grades, value_blocks
+    from pitopt.core.schedule import financial_metrics
+
+    df = pd.DataFrame(
+        {
+            "x": [0.0, 10.0, 20.0],
+            "y": [0.0, 0.0, 0.0],
+            "z": [0.0, 0.0, 0.0],
+            "dx": [10.0, 10.0, 10.0],
+            "dy": [10.0, 10.0, 10.0],
+            "dz": [5.0, 5.0, 5.0],
+            "density": [2.4, 2.7, 2.4],
+            "domain": ["OXIDE", "FRESH", "OXIDE"],
+            "is_ore_domain": [True, True, True],
+            "CU_PCT": [0.80, 0.80, 0.01],
+            "AU_GPT": [1.50, 1.50, 0.01],
+        }
+    )
+    cu = ProductConfig(
+        name="CU",
+        grade_col="CU_PCT",
+        grade_basis="mass_percent",
+        price=9000.0,
+        price_unit="t",
+        washing_recovery=0.98,
+        plant_recovery=0.85,
+        domain_recovery={"OXIDE": 0.75, "FRESH": 0.90},
+    )
+    au = ProductConfig(
+        name="AU",
+        grade_col="AU_GPT",
+        grade_basis="gpt",
+        price=2000.0,
+        price_unit="oz",
+        plant_recovery=0.80,
+        domain_recovery={"OXIDE": 0.92, "FRESH": 0.82},
+    )
+    econ = EconomicsConfig(
+        currency="IDR",
+        capex=1_000_000.0,
+        mining_mode="selective",
+        grade_basis="mass_percent",
+        mining_recovery=0.95,
+        dilution=0.05,
+        royalty_rate=0.04,
+        mining_cost_per_tonne=2.5,
+        processing_cost_per_tonne=12.0,
+        domain_processing_cost_per_tonne={"OXIDE": 10.0, "FRESH": 16.0},
+        rehabilitation_cost_per_volume=1.5,
+        products=[cu, au],
+    )
+
+    valued = value_blocks(df, econ)
+    # Block 0 (OXIDE, V=500 m3, M=1200 t, rec_M=1140 t, rom_M=1197 t):
+    # CU tonnes = 1140 * (0.80 / 100) * 0.98 * 0.75 = 6.7032 t
+    # AU tonnes = 1140 * (1.50 / 1e6) * 1.0 * 0.92 = 0.0015732 t
+    assert valued["CU_tonnes"].iloc[0] == pytest.approx(1140.0 * 0.008 * 0.98 * 0.75, rel=1e-12)
+    assert valued["AU_tonnes"].iloc[0] == pytest.approx(1140.0 * 1.5e-6 * 0.92, rel=1e-12)
+    # Block 1 (FRESH, V=500 m3, M=1350 t, rec_M=1282.5 t):
+    assert valued["CU_tonnes"].iloc[1] == pytest.approx(1282.5 * 0.008 * 0.98 * 0.90, rel=1e-12)
+    assert valued["AU_tonnes"].iloc[1] == pytest.approx(1282.5 * 1.5e-6 * 0.82, rel=1e-12)
+
+    # Low-grade block 2 is waste under selective mining, but processed as ORE under total_mining!
+    assert int(valued["destination"].iloc[2]) == 0
+    econ_total = EconomicsConfig(**{**econ.__dict__, "mining_mode": "total_mining", "products": [cu, au]})
+    valued_total = value_blocks(df, econ_total)
+    assert int(valued_total["destination"].iloc[2]) == 1
+    assert valued_total["value"].iloc[2] == pytest.approx(valued_total["value_ore"].iloc[2], rel=1e-12)
+
+    # Analytical break-even cutoff verification on mineral-sands volume_percent product (with & without rehab)
+    zr = ProductConfig(name="ZR", grade_col="ZR_PCT", price=1000.0, density=4.6, washing_recovery=0.98, plant_recovery=0.98)
+    sands_econ = EconomicsConfig(
+        grade_basis="volume_percent",
+        mining_recovery=0.90,
+        dilution=0.04,
+        royalty_rate=0.04,
+        mining_cost_per_volume=20.0,
+        processing_cost_per_volume=15.0,
+        rehabilitation_cost_per_volume=18.0,
+        products=[zr],
+    )
+    be_no_rehab = breakeven_cutoff_grades(sands_econ, rock_density=1.6, include_rehab=False)["ZR"]
+    be_with_rehab = breakeven_cutoff_grades(sands_econ, rock_density=1.6, include_rehab=True)["ZR"]
+    mc = marginal_cutoff_grades(sands_econ, rock_density=1.6)["ZR"]
+    assert 0.0 < mc < be_no_rehab < be_with_rehab
+    # At full break-even grade (with rehab), block value_ore must be exact zero!
+    sand_blk = pd.DataFrame({"x": [0.0], "y": [0.0], "z": [0.0], "dx": [10.0], "dy": [10.0], "dz": [2.0], "density": [1.6], "ZR_PCT": [be_with_rehab]})
+    assert float(value_blocks(sand_blk, sands_econ)["value_ore"].iloc[0]) == pytest.approx(0.0, abs=1e-9)
+
+    # Financial metrics: CAPEX = 100, Period 1 = +60, Period 2 = +60 at 10% discount
+    sched_df = pd.DataFrame({"period": [1, 2], "cash_flow": [60.0, 60.0], "discounted_cash_flow": [60.0 / 1.1, 60.0 / 1.21]})
+    fin = financial_metrics(sched_df, discount_rate=0.10, capex=100.0, period_years=1.0)
+    assert fin["npv_after_capex"] == pytest.approx(60.0 / 1.1 + 60.0 / 1.21 - 100.0, rel=1e-12)
+    # Analytical IRR for -100 + 60/(1+r) + 60/(1+r)^2 = 0 -> let x = 1/(1+r): 60x^2 + 60x - 100 = 0 -> x = (-60 + sqrt(3600 + 24000))/120
+    x_exact = (-60.0 + math.sqrt(27600.0)) / 120.0
+    irr_exact = (1.0 / x_exact) - 1.0
+    assert fin["irr"] == pytest.approx(irr_exact, rel=1e-6)
+    assert fin["payback_years"] == pytest.approx(1.0 + 40.0 / 60.0, rel=1e-9)
+
+
+def test_precedence_azimuth_sector_angles_matches_independent_lp_oracle():
+    """Azimuth-sectored slope precedence (flatter North wall 30 deg vs steeper South wall 55 deg)
+    must match an independent geometric cone + HiGHS LP optimum."""
+    df = grid(11, 11, 5, dx=10.0, dy=10.0, dz=5.0, x0=0.0, y0=0.0, z0=0.0)
+    # Single deep rich block at the grid centre (50, 50, 0) worth +5000, surrounded by -5 waste
+    values = np.full(len(df), -5.0, dtype=float)
+    centre_mask = (df["x"] == 50.0) & (df["y"] == 50.0) & (df["z"] == 0.0)
+    values[centre_mask.to_numpy()] = 5000.0
+
+    sector_angles = [
+        {"name": "North", "azimuth_from": 270.0, "azimuth_to": 90.0, "angle_deg": 30.0},
+        {"name": "South", "azimuth_from": 90.0, "azimuth_to": 270.0, "angle_deg": 55.0},
+    ]
+
+    # Independent geometric oracle
+    dx, dy, dz = 10.0, 10.0, 5.0
+    idx_map = {(g, h, k): n for n, (g, h, k) in enumerate(zip(df["gi"], df["gj"], df["bench"], strict=True))}
+    pairs = []
+    for n, (i, j, k) in enumerate(zip(df["gi"], df["gj"], df["bench"], strict=True)):
+        for level in range(1, 9):
+            for di in range(-10, 11):
+                for dj in range(-10, 11):
+                    dist = math.hypot(di * dx, dj * dy)
+                    if dist == 0.0:
+                        ang = 30.0
+                    else:
+                        brg = math.degrees(math.atan2(di * dx, dj * dy)) % 360.0
+                        ang = 30.0 if (brg >= 270.0 or brg < 90.0) else 55.0
+                    if dist <= level * dz / math.tan(math.radians(ang)):
+                        m = idx_map.get((i + di, j + dj, k + level))
+                        if m is not None:
+                            pairs.append((n, m))
+    indep_arcs = np.array(pairs, dtype=np.int64).reshape(-1, 2)
+    lp_val, lp_pit = closure_by_lp(values, indep_arcs)
+
+    eng_arcs = build_precedence(df, slope_angle_deg=45.0, max_levels=8, sector_angles=sector_angles)
+    pit = solve_max_closure(values, eng_arcs)
+    assert total(values, pit) == pytest.approx(lp_val, rel=1e-9)
+    assert np.array_equal(pit, lp_pit)
+    # North crest extent (y > 50) must reach further than South crest extent (y < 50)
+    top_pit = df.loc[pit & (df["z"] == 20.0)]
+    north_reach = float(top_pit["y"].max() - 50.0)
+    south_reach = float(50.0 - top_pit["y"].min())
+    assert north_reach > south_reach
+
+
+def test_scipy_dinic_quantization_guard_preserves_marginal_ore_under_extreme_dynamic_range():
+    """When total model value is huge (>1e11, as in >500k-block models), marginal positive blocks
+    (+$0.50 surface block and +$0.50 net cone) must NOT underflow to zero in scipy_dinic."""
+    # Component A: giant high-value core (+1.2e11 over -2e10)
+    # Component B: isolated marginal surface ore block (+0.50)
+    # Component C: marginal ore cone (+5.50 ore under -5.00 waste -> net +0.50 > 0)
+    # Component D: marginal sub-economic cone (+4.50 ore under -5.00 waste -> net -0.50 < 0)
+    values = np.array([1.2e11, -2.0e10, 0.50, 5.50, -5.00, 4.50, -5.00], dtype=float)
+    arcs = np.array([[0, 1], [3, 4], [5, 6]], dtype=np.int64)
+    got_dinic = solve_max_closure(values, arcs, method="scipy_dinic")
+    got_exact = solve_max_closure(values, arcs, method="preflow_push")
+    assert np.array_equal(got_dinic, np.array([True, True, True, True, True, False, False]))
+    assert np.array_equal(got_dinic, got_exact)
+
+

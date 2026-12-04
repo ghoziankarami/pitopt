@@ -5,7 +5,7 @@ import { A } from "../actions.js";
 import { esc, fmt } from "../util.js";
 import { t } from "../i18n.js";
 import { D, ensure, pill, changed } from "../design/core.js";
-import { field, gate, noDesign, notice, page, planControls, saveButton } from "../design/ui.js";
+import { field, gate, noDesign, notice, page, planControls, saveButton, sessionOnlyBadge } from "../design/ui.js";
 import { paintPlan } from "../design/planview.js";
 import { css } from "../design/plan.js";
 
@@ -20,7 +20,7 @@ export function render() {
   const p = st.params.detail.ramp;
   const toggle = (k, label) => `<button class="btn ${p.pattern === k ? "on" : ""}" aria-pressed="${p.pattern === k}" data-act="dPattern" data-k="${k}" style="flex:1;height:44px">${label}</button>`;
   return page("Ramp", "Langkah 3 dari 5 · satu ramp per pit (spiral atau switchback), lebar dari spesifikasi alat, grade tetap.",
-    `${changed() ? `<button class="btn" data-act="dResetDraft">Batalkan perubahan</button>${saveButton()}` : ""}<button class="btn primary" data-act="dGenerate">${D.result ? "Terapkan & regenerasi" : "Generate desain"}</button>`, `
+    `${sessionOnlyBadge()}${changed() ? `<button class="btn" data-act="dResetDraft">Batalkan perubahan</button>${saveButton()}` : ""}<button class="btn primary" data-act="dGenerate">${D.result ? "Terapkan & regenerasi" : "Generate desain"}</button>`, `
   ${notice()}
   <div class="dd-cols3">
     <div class="card"><div class="cardhead"><h2>Alignment ramp</h2></div>

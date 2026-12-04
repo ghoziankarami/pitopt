@@ -6,10 +6,16 @@ Notable changes to PitOpt. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Changed
 - Licence: source published from 2026-11-22 is AGPL-3.0-only (releases up to v0.4.0 stay MIT). Added NOTICE, TRADEMARKS.md, SPDX headers and a Developer Certificate of Origin sign-off for contributions.
 
 ### Added
+- **JORC / KCMI / SNI 4726 Mineral Reserve Statement & CP Audit Reconciliation (`WP-32`, `WP-33`):** Proved / Probable / Total / In-Pit Inferred Waste reserve tables (shell, LoM schedule with optional `lom_limit_periods`, and practical design), Resource-to-Reserve Conversion Waterfall, Resources Exclusive of Reserves, footprint area (`ha`), optional `downgrade_measured_to_probable`, multi-stage recovery chain (`mining_recovery` × `washing_recovery` × `domain_recovery`), per-product `grade_basis`, `mining_mode` (`selective` / `total_mining`) with Dual Cut-Offs (Marginal & Breakeven), and Bab VII financial metrics (`currency`, `capex`, `npv_after_capex`, `irr`, `payback_years`) exported to Excel, PDF, JSON, UI Summary, and MCP.
+- **Layered Domain Detailed Design, Azimuth Sectors & Large-Scale Solver Safety (`WP-34`):** Elevation-stratified domain IRA/berm validation in `design_detail`, `SlopeConfig.sector_angles` azimuth support in `precedence.py`/`verify.py`, and component-wise `int32` overflow & quantization guard in `scipy_dinic` with automatic `preflow_push` fallback.
+- **GeoSuite-Parity AI Chat & Unified Orebit MCP (`WP-36`, `WP-37`):** 1-Click OpenRouter Free PKCE S256, multi-turn memory, image/CSV/DXF upload, inline plot PNG rendering (`plot.capture`, `plot.custom`), active UI commands (`window.OrebitCommands`), opt-in loopback Desktop MCP server (`pitopt/ui/mcp_controller.py`, `127.0.0.1:<port>/mcp`, Bearer token, off by default), and cross-app MCP/command parity with `Orebit GeoAtlas`.
+- **Workspace Hub, 5-Step Offline Tutorial, 1-Click Orebit Datasets & Native Desktop Packaging (`WP-35`, `WP-38`, `WP-39`, `WP-40`):** Dedicated `#/workspace` hub separating user projects from SHA-256 verified sample datasets (`openpit_gold`, `openpit_nickel`), offline 5-step guided reserve tutorial, `pywebview` native desktop window, and standalone macOS `.dmg` / Windows Inno Setup `Setup.exe` builders.
 - Input/result provenance, explicit shell-versus-bench readiness warnings, tested Python 3.12 dependencies and reproducible acceptance handover.
 - Public demo: every action that needs a local install opens a "Use your own
   data" page with install steps instead of an error message.

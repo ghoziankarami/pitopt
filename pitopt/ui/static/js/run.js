@@ -9,6 +9,7 @@ import { A } from "./actions.js";
 import { modal, closeModal } from "./modal.js";
 
 export function startRun(overrides = {}, suggestion = "") {
+  if (S.demoMode || document.body.classList.contains("demo")) return;
   S.pendingRunContext = {project: S.project, scenario: S.scenario, selectionVersion: S.selectionVersion};
   const changed = Object.keys(overrides).length > 0;
   if (!changed) {
@@ -25,6 +26,7 @@ export function startRun(overrides = {}, suggestion = "") {
 }
 
 A.confirmRun = async (el) => {
+  if (S.demoMode || document.body.classList.contains("demo")) return;
   const owner = S.pendingRunContext;
   if (!owner || owner.selectionVersion !== S.selectionVersion || owner.project !== S.project || owner.scenario !== S.scenario) {
     closeModal(); toast("Proyek berubah. Periksa skenario dan konfirmasi run kembali."); return;

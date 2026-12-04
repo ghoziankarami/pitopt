@@ -158,7 +158,34 @@ def _params(cfg: ProjectConfig) -> dict:
     raw = asdict(cfg)
     for key in ("provenance", "source"):
         raw.pop(key, None)
-    raw["economics"]["products"] = [asdict(p) for p in cfg.economics.products]
+    if raw.get("design", {}).get("detail", {}).get("ramp", {}).get("multi_part") == "strict":
+        raw["design"]["detail"]["ramp"].pop("multi_part", None)
+    if raw.get("block_model", {}).get("downgrade_measured_to_probable") is False:
+        raw["block_model"].pop("downgrade_measured_to_probable", None)
+    if raw.get("schedule", {}).get("lom_limit_periods") is None:
+        raw["schedule"].pop("lom_limit_periods", None)
+    eco_raw = raw.get("economics", {})
+    if eco_raw.get("currency") == "USD":
+        eco_raw.pop("currency", None)
+    if eco_raw.get("capex") == 0.0:
+        eco_raw.pop("capex", None)
+    if eco_raw.get("mining_mode") == "selective":
+        eco_raw.pop("mining_mode", None)
+    if not eco_raw.get("domain_processing_cost_per_tonne"):
+        eco_raw.pop("domain_processing_cost_per_tonne", None)
+    if not raw.get("slope", {}).get("sector_angles"):
+        raw["slope"].pop("sector_angles", None)
+    prods_raw = []
+    for p in cfg.economics.products:
+        pd_dict = asdict(p)
+        if pd_dict.get("grade_basis") is None:
+            pd_dict.pop("grade_basis", None)
+        if pd_dict.get("washing_recovery") == 1.0:
+            pd_dict.pop("washing_recovery", None)
+        if not pd_dict.get("domain_recovery"):
+            pd_dict.pop("domain_recovery", None)
+        prods_raw.append(pd_dict)
+    raw["economics"]["products"] = prods_raw
     for section in ("block_model", "surface", "output"):
         for k, v in list(raw[section].items()):
             if isinstance(v, str) and ("/" in v or "\\" in v):
@@ -492,7 +519,7 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
             "input_identity": ctx.get("input_identity"),
             "project": ctx.get("project", cfg.name), "scenario": ctx.get("scenario", cfg.name), "name": cfg.name,
             "engine_version": ctx.get("engine_version"), "run_at": ctx.get("run_at"), "duration_s": ctx.get("duration_s"),
-            "currency": CURRENCY, "shells": len(report), "blocks": int(len(blocks)),
+            "currency": cfg.economics.currency or CURRENCY, "shells": len(report), "blocks": int(len(blocks)),
             "config_path": cfg.source, "surfaces": npz_path.name,
         },
         "verification": {
@@ -531,19 +558,29 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
             "coordinate_convention": "centroid", "coordinate_unit": "m", "density_unit": "t/m3",
             "crs": cfg.block_model.crs, "vertical_datum": cfg.block_model.vertical_datum,
             "source_row_field": blocks.attrs.get("source_row_field", "source_row"),
-            "grade_units": {p.grade_col: cfg.economics.grade_basis for p in cfg.economics.products},
+            "grade_units": {p.grade_col: p.grade_basis or cfg.economics.grade_basis for p in cfg.economics.products},
             "classification": "user-supplied labels; no screening-to-resource-class conversion",
         },
         "readiness": {
             "economic_basis": "optimisation_shell",
             "design_economics_reconciled": False if result.design else None,
-            "domain_angles_applied_to_uniform_benches": False if cfg.slope.domain_angles and result.design else None,
+            "domain_angles_applied_to_uniform_benches": (
+                True if result.design and result.design.get("domain_geometry_method") == "conservative_elevation_envelope"
+                else False if cfg.slope.domain_angles and result.design else None
+            ),
+            **(
+                {"domain_angle_design_method": result.design["domain_geometry_method"]}
+                if result.design and result.design.get("domain_geometry_method") is not None
+                else {}
+            ),
             "operational_design_certified": False,
         },
         "inputs": _inputs(blocks),
         "qa": _qa(cfg, result, blocks, ctx.get("surface_faces"), reblock, _model_gap(blocks, xs, topo, ctx["face"])),
         "outputs": _files(out_dir, cfg.name),
     }
+    if getattr(result, "reserve_statement", None) is not None and result.reserve_statement.get("has_resource_classes"):
+        doc["reserve_statement"] = _json_safe(result.reserve_statement)
     if getattr(result, "design_detail", None) is not None:      # F-DES-6; absent, not null, when the detailed design is off
         from .design_export import clean, document
 

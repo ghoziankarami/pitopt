@@ -21,15 +21,25 @@ from scipy import ndimage
 
 from .config import ProjectConfig
 from .core.cancel import CancelToken
-from .core.design import bench_geometry, design_grid, face_position, pit_shell, reconcile, shell_for_display
+from .core.design import bench_geometry, design_grid, domain_geometries, face_position, pit_shell, reconcile, shell_for_display
 from .core.design_detail.builder import build_design
 from .core.limits import check_solver_memory
 from .core.pitsurface import check_pit_closure, pit_depth_stats, pit_surface_grid
 from .core.planning import pit_by_pit_npv, pushback_labels, select_final_pit, select_pushbacks
-from .core.precedence import add_grid_indices, auto_bench_levels, build_precedence, cone_offsets
-from .core.schedule import group_strips, schedule_design, schedule_production, schedule_summary, specified_sequence, strip_sequence
+from .core.precedence import add_grid_indices, auto_bench_levels, build_precedence, precedence_arc_upper_bound
+from .core.reserves import compute_reserve_statement, reconciliation_frame, reserve_statement_frame
+from .core.schedule import (
+    financial_metrics,
+    group_strips,
+    schedule_design,
+    schedule_production,
+    schedule_summary,
+    specified_sequence,
+    strip_sequence,
+)
 from .core.sensitivity import breakeven_price_factor, price_sensitivity
 from .core.shells import run_nested_shells
+from .core.solver import DEFAULT_SOLVER_METHOD
 from .io import dxf
 from .io.blockmodel import load_block_model, write_block_model
 
@@ -59,6 +69,7 @@ class PitResult:
     design_geometry: object | None = None
     verification: dict | None = None
     design_detail: object | None = None       # DesignDetail when design.detail is enabled (F-DES-6)
+    reserve_statement: dict | None = None
 
 
 def load_elevation(cfg: ProjectConfig) -> Callable | None:
@@ -67,7 +78,7 @@ def load_elevation(cfg: ProjectConfig) -> Callable | None:
         return None
     if surface.format.lower() == "dxf":
         return dxf.read_surface(surface.path)
-    points = pd.read_csv(surface.path)[[surface.x_col, surface.y_col, surface.z_col]].to_numpy(dtype=float)
+    points = pd.read_csv(surface.path, comment="#")[[surface.x_col, surface.y_col, surface.z_col]].to_numpy(dtype=float)
     return dxf.elevation_from_points(points)
 
 
@@ -128,6 +139,48 @@ def bench_summary(blocks: pd.DataFrame, in_pit: np.ndarray, econ) -> pd.DataFram
     return summary
 
 
+def dynamic_assumptions(cfg: ProjectConfig) -> list[str]:
+    """Return run-specific methodological assumptions reflecting the active configuration."""
+    slope_note = (
+        f"Per-domain slope angles ({', '.join(f'{k}: {v} deg' for k, v in cfg.slope.domain_angles.items())}) "
+        "drive the precedence cone."
+        if cfg.slope.domain_angles
+        else "Slope is a single overall angle applied in every direction. The result is an optimisation shell, not a detailed geotechnical design."
+    )
+    mode_note = (
+        "Total mining mode is active: every block inside an eligible ore domain/class is routed to the plant without per-block selective sorting."
+        if cfg.economics.mining_mode == "total_mining"
+        else "One destination per block — plant or waste (selective cutoff). No stockpiles, no blending, no alternative process routes."
+    )
+    cost_note = (
+        f"Depth-dependent mining cost increment ({cfg.economics.mining_cost_increment_per_m:g}/t/m) is applied below reference elevation."
+        if cfg.economics.mining_cost_increment_per_m
+        else "Costs are flat: no haulage-distance or depth-dependent mining cost."
+    )
+    return [
+        ASSUMPTIONS[0],
+        ASSUMPTIONS[1],
+        slope_note,
+        mode_note,
+        ASSUMPTIONS[4],
+        cost_note,
+        ASSUMPTIONS[6],
+    ]
+
+
+def _design_reconciliation_pairs(cfg: ProjectConfig, result: PitResult) -> list[tuple[str, str]] | None:
+    if result.design is None:
+        return None
+    d = result.design
+    pairs = [
+        ("Rock tonnes vs shell", f"{d['design']['rock_tonnes']:,.0f} t ({d['rock_tonnes_change']:+.1%})"),
+        ("Plant feed vs shell", f"{d['design']['ore_tonnes']:,.0f} t ({d['ore_tonnes_change']:+.1%})"),
+        ("Undiscounted value vs shell", f"{d['design']['value']:,.0f} ({d['value_change']:+.1%})"),
+    ]
+    sr = d.get("schedule_reconciliation")
+    if sr:
+        pairs.append(("Practical design scheduled NPV", f"{sr['npv']:,.0f} ({sr['periods']} periods, {sr['npv_change']:+.1%} vs shell NPV)"))
+    return pairs
 def _stack_sensitivity(combined, per_product):
     if combined is None:
         return per_product
@@ -184,6 +237,14 @@ def headline_pairs(cfg: ProjectConfig, result: PitResult) -> list:
         pairs.append(("Pushback count", result.pushback_reason))
         pairs.append(("Mine life", f"{summary['periods']} periods"))
         pairs.append((f"NPV @ {cfg.schedule.discount_rate:.0%} (plan)", f"{summary['npv']:,.0f}"))
+        if cfg.economics.capex > 0:
+            fin = financial_metrics(result.schedule, cfg.schedule.discount_rate, cfg.economics.capex, cfg.schedule.period_years)
+            pairs.append(("Initial CAPEX (Year 0)", f"{fin['capex']:,.0f} {cfg.economics.currency}"))
+            pairs.append(("NPV after CAPEX", f"{fin['npv_after_capex']:,.0f} {cfg.economics.currency}"))
+            if fin["irr"] is not None:
+                pairs.append(("Internal Rate of Return (IRR)", f"{fin['irr']:.1%}"))
+            if fin["payback_years"] is not None:
+                pairs.append(("Payback period", f"{fin['payback_years']:.2f} years"))
         low = schedule_summary(result.schedule_worst)["npv"] if result.schedule_worst is not None else None
         high = schedule_summary(result.schedule_best)["npv"] if result.schedule_best is not None else None
         if high is not None:
@@ -262,15 +323,35 @@ def run_notes(cfg: ProjectConfig, result: PitResult) -> dict:
         "blocks_on_lateral_limit": result.closure["on_sides"],
         "shell_nesting_violations": result.nesting_violations,
         "economic_basis": "optimisation_shell",
-        "design_economics_reconciled": False if result.design else None,
+        "design_economics_reconciled": bool(result.design and "schedule_reconciliation" in result.design) if result.design else None,
     }
     if result.schedule is not None:
         notes.update({f"schedule_{k}": v for k, v in schedule_summary(result.schedule).items()})
+        if cfg.economics.capex > 0:
+            fin = financial_metrics(result.schedule, cfg.schedule.discount_rate, cfg.economics.capex, cfg.schedule.period_years)
+            notes["capex"] = fin["capex"]
+            notes["npv_after_capex"] = fin["npv_after_capex"]
+            notes["irr"] = fin["irr"]
+            notes["payback_years"] = fin["payback_years"]
     return notes
 
 
 def collect_warnings(cfg: ProjectConfig, result: PitResult) -> list:
     warnings = []
+    subsurface_voids = int(result.blocks.attrs.get("unestimated_dropped_subsurface", 0) or 0)
+    if subsurface_voids > 0:
+        warnings.append(
+            f"{subsurface_voids:,} unestimated (-999) block(s) located beneath estimated rock were dropped, "
+            "creating zero-cost subsurface voids. Use unestimated_action: zero_waste for subsurface barren rock."
+        )
+    if result.reserve_statement:
+        non_res = result.reserve_statement.get("shell", {}).get("non_reserve_inferred_feed", {})
+        if non_res.get("blocks", 0) > 0:
+            warnings.append(
+                f"{non_res['blocks']:,} Inferred block(s) were routed to plant feed because block_model.include_classes "
+                "did not exclude Inferred. They are excluded from Proved/Probable reserves; set include_classes to "
+                "Measured and Indicated before reporting Mineral Reserves."
+            )
     if result.design:
         warnings.append("Schedule and NPV describe the optimisation shell. Reconciled bench-design material is not rescheduled or fully costed; this is not an operational design sign-off.")
         if cfg.slope.domain_angles:
@@ -305,19 +386,13 @@ def collect_warnings(cfg: ProjectConfig, result: PitResult) -> list:
 
 
 def _arc_upper_bound(cfg: ProjectConfig, blocks: pd.DataFrame) -> int:
-    """Precedence arcs if no block were cut by the model edge: template size for each block's own slope angle."""
-    bm, slope = cfg.block_model, cfg.slope
-
-    def template(angle: float) -> int:
-        levels = slope.max_bench_levels or auto_bench_levels(angle, min(bm.dx, bm.dy), bm.dz)
-        return len(cone_offsets(angle, bm.dx, bm.dy, bm.dz, levels))
-
-    if slope.domain_angles and "domain" in blocks.columns:
-        counts = blocks["domain"].value_counts()
-        listed = sum(int(counts.get(d, 0)) * template(a) for d, a in slope.domain_angles.items())
-        rest = len(blocks) - sum(int(counts.get(d, 0)) for d in slope.domain_angles)
-        return listed + rest * template(slope.overall_angle_deg)
-    return len(blocks) * template(slope.overall_angle_deg)
+    """Conservative pre-allocation count using the exact precedence-template safety fallback."""
+    slope = cfg.slope
+    return precedence_arc_upper_bound(
+        blocks, slope.overall_angle_deg, slope.max_bench_levels,
+        reduce_template=True, domain_angles=slope.domain_angles,
+        sector_angles=slope.sector_angles,
+    )
 
 
 def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] | None = None,
@@ -346,6 +421,10 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
             print(message)
 
     blocks = load_block_model(cfg.block_model, cfg.economics)
+    loaded_attrs = dict(blocks.attrs)
+    # Keep the un-clipped geology for wall design: blocks whose centroids are
+    # above topography still define the domain at a partial topographic bench.
+    domain_model = blocks.copy(deep=False) if cfg.design.enabled and cfg.slope.domain_angles else None
     log(f"Loaded {len(blocks):,} blocks from {Path(cfg.block_model.path).name}")
     as_waste = blocks.attrs.get("classes_as_waste", 0)
     if as_waste:
@@ -359,13 +438,18 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
 
     blocks = add_grid_indices(blocks)
 
-    check_solver_memory(len(blocks), _arc_upper_bound(cfg, blocks))
+    check_solver_memory(
+        len(blocks),
+        _arc_upper_bound(cfg, blocks),
+        method=getattr(cfg, "solver_method", DEFAULT_SOLVER_METHOD),
+    )
 
     arcs = build_precedence(
         blocks,
         slope_angle_deg=cfg.slope.overall_angle_deg,
         max_levels=cfg.slope.max_bench_levels,
         domain_angles=cfg.slope.domain_angles,
+        sector_angles=cfg.slope.sector_angles,
     )
     levels = cfg.slope.max_bench_levels or auto_bench_levels(
         cfg.slope.overall_angle_deg, min(cfg.block_model.dx, cfg.block_model.dy), cfg.block_model.dz
@@ -521,7 +605,8 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
     schedule = schedule_best = schedule_worst = sensitivity = sensitivity_products = None
     if sched.enabled:
         common = (solved, in_pit, capacity, sched.total_capacity, rate, sched.max_periods)
-        schedule = schedule_production(*common, capacity_basis=sched.basis, order=order)
+        lom_kw = {"lom_limit_periods": sched.lom_limit_periods}
+        schedule = schedule_production(*common, capacity_basis=sched.basis, order=order, **lom_kw)
         solved["period"] = schedule.attrs["block_period"].reindex(solved.index).fillna(0).astype(int)
         mined = solved[solved["period"] > 0]
         active = mined.groupby("period")["pushback"].agg(lambda v: ", ".join(f"PB{n}" for n in sorted(set(v))))
@@ -529,9 +614,9 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
         schedule.insert(2, "years", schedule["period"].map(
             lambda t: f"{(t - 1) * sched.period_years:g}-{t * sched.period_years:g}"
         ))
-        schedule_best = schedule_production(*common, by_shell=True, capacity_basis=sched.basis)
+        schedule_best = schedule_production(*common, by_shell=True, capacity_basis=sched.basis, **lom_kw)
         if sched.include_worst_case:
-            schedule_worst = schedule_production(*common, by_shell=False, capacity_basis=sched.basis)
+            schedule_worst = schedule_production(*common, by_shell=False, capacity_basis=sched.basis, **lom_kw)
         plan_label = "strips" if cfg.pushbacks.method == "strips" else f"specified case, {lag_benches} bench lag"
         log(
             f"Schedule ({plan_label}): {schedule_summary(schedule)['periods']} periods, "
@@ -578,15 +663,32 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
     if cfg.design.enabled:
         d = cfg.design
         geometry = bench_geometry(cfg.slope.overall_angle_deg, d.bench_height, d.bench_face_angle_deg, d.berm_width)
+        domain_geoms = domain_geometries(
+            cfg.slope.overall_angle_deg, d.bench_height, d.bench_face_angle_deg,
+            d.berm_width, cfg.slope.domain_angles,
+        )
         grid = design_grid(solved, elevation, d.cell)
         xs, ys, topo = grid.xs, grid.ys, grid.topo
 
         def face_of(mask: np.ndarray) -> np.ndarray:
-            return face_position(pit_shell(solved, mask, grid, geometry), grid)
+            return face_position(pit_shell(
+                solved, mask, grid, geometry, domain_geoms,
+                stratified_domains=bool(domain_geoms), domain_model=domain_model,
+            ), grid)
 
-        final_bowl = pit_shell(solved, in_pit, grid, geometry)
+        final_bowl = pit_shell(
+            solved, in_pit, grid, geometry, domain_geoms,
+            stratified_domains=bool(domain_geoms), domain_model=domain_model,
+        )
         final_face = face_position(final_bowl, grid)
         fraction, design_summary = reconcile(solved, in_pit, final_face, grid)
+        if domain_geoms:
+            design_summary["domain_geometry_method"] = "conservative_elevation_envelope"
+            design_summary["domain_geometry_scope"] = (
+                "For each bench elevation interval, the flattest configured domain geometry found in any "
+                "intersecting model cell is applied uniformly across the design grid. This is conservative "
+                "and is not a local three-dimensional geotechnical model."
+            )
         solved["design_fraction"] = fraction.round(4)
         solved["in_design"] = fraction >= 0.5
         if sched.enabled and schedule is not None and solved["in_design"].any():
@@ -598,6 +700,7 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
                 rate,
                 sched.max_periods,
                 capacity_basis=sched.basis,
+                lom_limit_periods=sched.lom_limit_periods,
             )
             ds_sum = schedule_summary(design_sched)
             shell_sum = schedule_summary(schedule)
@@ -666,7 +769,10 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
                 disturbed = surface < topo - 0.01
                 keep = ndimage.binary_dilation(disturbed, iterations=step) if disturbed.any() else disturbed
                 grid_z = np.where(keep, surface, np.nan)
-            return dxf.write_surface(str(path), xs[::step], ys[::step], grid_z[::step, ::step], layer=layer)
+            return dxf.write_surface(
+                str(path), xs[::step], ys[::step], grid_z[::step, ::step], layer=layer,
+                project=cfg.name, crs=cfg.block_model.crs, vertical_datum=cfg.block_model.vertical_datum,
+            )
 
         face_path = out_dir / f"{cfg.name}_pit_face_position.dxf"
         faces = write(face_path, final_face, "PIT_FACE_POSITION", step=step_fine)
@@ -695,7 +801,10 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
                     continue
                 xs_s, ys_s, grid_s = pit_surface_grid(solved, shell_mask, elevation)
                 shell_path = out_dir / f"{cfg.name}_shell_rf{int(round(rf * 100)):03d}.dxf"
-                dxf.write_surface(str(shell_path), xs_s, ys_s, grid_s, layer=f"SHELL_RF{int(round(rf * 100)):03d}")
+                dxf.write_surface(
+                    str(shell_path), xs_s, ys_s, grid_s, layer=f"SHELL_RF{int(round(rf * 100)):03d}",
+                    project=cfg.name, crs=cfg.block_model.crs, vertical_datum=cfg.block_model.vertical_datum,
+                )
                 outputs[f"shell_rf{rf:.2f}_dxf"] = str(shell_path)
 
     if cfg.output.write_plot:
@@ -729,6 +838,22 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
         design_detail=design_detail,
         plan_label=strip_note or f"{int(solved['pushback'].max())} pushbacks, specified case with {lag_benches} bench lag",
     )
+    solved.attrs.update(loaded_attrs)
+    result.reserve_statement = compute_reserve_statement(cfg, solved)
+    if result.schedule is not None:
+        result.reserve_statement["financial_metrics"] = financial_metrics(
+            result.schedule, cfg.schedule.discount_rate, cfg.economics.capex, cfg.schedule.period_years
+        )
+    from .core.economics import breakeven_cutoff_grades, marginal_cutoff_grades
+
+    result.reserve_statement["cutoffs"] = {
+        "marginal_plant": marginal_cutoff_grades(cfg.economics, 1.0, cfg.block_model.density),
+        "breakeven_no_rehab": breakeven_cutoff_grades(cfg.economics, 1.0, cfg.block_model.density, include_rehab=False),
+        "breakeven_with_rehab": breakeven_cutoff_grades(cfg.economics, 1.0, cfg.block_model.density, include_rehab=True),
+        "mining_mode": cfg.economics.mining_mode,
+    }
+    rsv_frame = reserve_statement_frame(result.reserve_statement, cfg.economics)
+    rec_frame = reconciliation_frame(result.reserve_statement, cfg.economics)
 
     figures: list[tuple[str, str]] = []
     pushbacks = inputs = None
@@ -742,6 +867,10 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
 
         pit_grid = final_face
         inputs = viz.input_summary(solved, [p.grade_col for p in cfg.economics.products], topo)
+        inputs = pd.concat([inputs, pd.DataFrame([
+            {"Item": "Coordinate Reference System (CRS)", "Value": cfg.block_model.crs or "Local / unspecified", "Unit": ""},
+            {"Item": "Vertical datum", "Value": cfg.block_model.vertical_datum or "Local / unspecified", "Unit": ""},
+        ])], ignore_index=True)
 
         path_3d = out_dir / f"{cfg.name}_3d_pit.png"
         ve = viz.render_pit_3d(xs, ys, topo, pit_grid, str(path_3d), cfg.name)
@@ -797,6 +926,7 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
             viz.write_interactive_3d(
                 xs, ys, topo, pit_grid, shell_grids, str(html_path), cfg.name,
                 pit_label=f"Final pit face position (RF {final_rf:.2f})",
+                crs=cfg.block_model.crs, vertical_datum=cfg.block_model.vertical_datum,
             )
             outputs["viewer_3d_html"] = str(html_path)
             log(f"Interactive 3D viewer -> {html_path.name}")
@@ -819,6 +949,8 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
             pushbacks=pushbacks,
             inputs=inputs,
             figures=figures,
+            reserve_statement=rsv_frame,
+            resource_reconciliation=rec_frame,
         )
         outputs["excel_report"] = str(excel_path)
         log(f"Excel workbook -> {excel_path.name}")
@@ -837,8 +969,14 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
             pushbacks=pushbacks,
             figures=figures,
             warnings=collect_warnings(cfg, result),
-            assumptions=ASSUMPTIONS,
+            assumptions=dynamic_assumptions(cfg),
             plan_label=result.plan_label,
+            crs=cfg.block_model.crs,
+            vertical_datum=cfg.block_model.vertical_datum,
+            provenance=cfg.provenance,
+            design_reconciliation=_design_reconciliation_pairs(cfg, result),
+            reserve_statement=rsv_frame,
+            resource_reconciliation=rec_frame,
         )
         outputs["pdf_report"] = str(pdf_path)
         log(f"PDF report -> {pdf_path.name}")

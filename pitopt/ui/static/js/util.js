@@ -18,6 +18,27 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+export const isDemo = () => document.body.classList.contains("demo");
+
+export function localOnly(btnHtml, reason = "Hanya tersedia di instalasi lokal — klik Pakai data Anda untuk panduan instalasi.") {
+  if (!isDemo()) return btnHtml;
+  const msg = esc(reason);
+  return String(btnHtml).replace(/<button\b([^>]*)>([\s\S]*?)<\/button>/i, (_m, attrs, inner) => {
+    let a = attrs
+      .replace(/\sdata-act=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, (m) => m.replace("data-act", "data-locked-act"))
+      .replace(/\stitle=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    if (!/\bdisabled\b/i.test(a)) a += " disabled";
+    if (!/\baria-disabled=/i.test(a)) a += ' aria-disabled="true"';
+    if (!/\bdata-demo-locked=/i.test(a)) a += ' data-demo-locked="1"';
+    if (/\bclass=(["'])(.*?)\1/i.test(a)) {
+      a = a.replace(/\bclass=(["'])(.*?)\1/i, (_cm, q, cls) => `class=${q}${cls} demo-locked${q}`);
+    } else {
+      a += ' class="btn demo-locked"';
+    }
+    return `<button${a} title="${msg}"><span class="lock-ico" aria-hidden="true">🔒</span> ${inner}</button>`;
+  });
+}
+
 export async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { "X-PitOpt": "1", ...(opts.headers || {}) } });
   const type = res.headers.get("Content-Type") || "";

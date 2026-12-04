@@ -1,0 +1,60 @@
+name: release-binaries
+# Builds unsigned desktop apps. Manual run = artifacts only; a v* tag also attaches them to a DRAFT release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, label: macos-arm64}
+          - {os: macos-15-intel, label: macos-x64}
+          - {os: windows-latest, label: windows-x64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install ".[desktop]" "pyinstaller>=6.10,<7"
+      - run: python scripts/build_app.py --label ${{ matrix.label }}
+      - name: Smoke test the frozen app (seeded results, all bundled datasets, uploaded dataset)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=.tmp-build/dist/PitOpt.app/Contents/MacOS/PitOpt; else BIN=.tmp-build/dist/PitOpt/PitOpt.exe; fi
+          python scripts/smoke_app.py --bin "$BIN"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PitOpt-${{ matrix.label }}
+          path: |
+            dist/PitOpt-${{ matrix.label }}.zip
+            dist/PitOpt-${{ matrix.label }}.dmg
+            dist/PitOpt-Setup-${{ matrix.label }}.exe
+          if-no-files-found: error
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create draft release with unsigned binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes "Unsigned desktop builds (macOS arm64/x64 .dmg + .zip, Windows x64 Setup.exe + .zip). macOS: drag PitOpt to Applications, then right-click -> Open. Windows: More info -> Run anyway."

@@ -55,6 +55,7 @@ class ReblockSpec:
     # picked, e.g. {"CLASS": r"\d+$"} so TERTUNJUK1 and TERTUNJUK2 count
     # together as one class instead of splitting its volume.
     normalise: dict = field(default_factory=dict)
+    unestimated_action: str = "reject"     # "reject" | "drop" | "zero_waste"
 
 
 def _chunks(path: str, chunksize: int = 400_000):
@@ -74,12 +75,63 @@ def _sizes(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[np.ndarray, np.ndarr
     return tuple(np.full(n, s) for s in spec.parent)
 
 
+def _filter_sentinel_chunk(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[pd.DataFrame, int]:
+    """Validate finite numeric values and apply `spec.unestimated_action` to `<= -999` grade sentinels."""
+    if spec.unestimated_action not in ("reject", "drop", "zero_waste"):
+        raise ValueError(
+            f"Unsupported unestimated_action {spec.unestimated_action!r}; expected 'reject', 'drop', or 'zero_waste'."
+        )
+    req_cols = [spec.x, spec.y, spec.z]
+    if spec.size_x and spec.size_y and spec.size_z:
+        req_cols += [spec.size_x, spec.size_y, spec.size_z]
+    if spec.density:
+        req_cols.append(spec.density)
+    req_cols += list(spec.grades)
+    for col in req_cols:
+        vals = chunk[col].to_numpy(float)
+        if not np.isfinite(vals).all():
+            raise ValueError(f"{col}: non-finite values encountered during reblock; missing grades are not zero.")
+
+    if not spec.grades:
+        return chunk, 0
+
+    grade_arrs = {g: chunk[g].to_numpy(float) for g in spec.grades}
+    sentinel_mask = np.zeros(len(chunk), dtype=bool)
+    for g, vals in grade_arrs.items():
+        sentinel_mask |= vals <= -999.0
+        bad_neg = (vals < 0.0) & (vals > -999.0)
+        if bad_neg.any():
+            raise ValueError(f"{g}: negative grades ({int(bad_neg.sum())} rows) are not supported in reblock.")
+
+    n_sent = int(sentinel_mask.sum())
+    if not n_sent:
+        return chunk, 0
+
+    if spec.unestimated_action == "reject":
+        raise ValueError(
+            f"Reblock refused {n_sent:,} sub-block(s) containing <= -999 unestimated sentinels in {spec.grades}; "
+            "set unestimated_action='zero_waste' (subsurface barren rock) or 'drop' (air/outside model)."
+        )
+    if spec.unestimated_action == "drop":
+        return chunk.loc[~sentinel_mask].copy(), n_sent
+
+    out = chunk.copy()
+    for g in spec.grades:
+        out.loc[out[g] <= -999.0, g] = 0.0
+    return out, n_sent
+
+
 def _origin(spec: ReblockSpec) -> tuple[dict, dict]:
     """Lower edge of the parent grid, stepped down to cover every block."""
     edges = {"x": np.inf, "y": np.inf, "z": np.inf}
     parent_edges = {"x": np.inf, "y": np.inf, "z": np.inf}
     parent_size = {"x": 0.0, "y": 0.0, "z": 0.0}
-    for chunk in _chunks(spec.source):
+    seen_rows = 0
+    for raw_chunk in _chunks(spec.source):
+        chunk, _ = _filter_sentinel_chunk(raw_chunk, spec)
+        if chunk.empty:
+            continue
+        seen_rows += len(chunk)
         sx, sy, sz = _sizes(chunk, spec)
         for key, centre, width in (("x", chunk[spec.x].to_numpy(float), sx),
                                    ("y", chunk[spec.y].to_numpy(float), sy),
@@ -89,6 +141,8 @@ def _origin(spec: ReblockSpec) -> tuple[dict, dict]:
             is_parent = width == parent_size[key]
             if is_parent.any():
                 parent_edges[key] = min(parent_edges[key], float((centre[is_parent] - width[is_parent] / 2).min()))
+    if seen_rows == 0:
+        raise ValueError("Block model contains no data rows after filtering unestimated (-999) sub-blocks.")
     origin = {}
     for key, step in zip("xyz", spec.target):
         anchor = parent_edges[key] if np.isfinite(parent_edges[key]) else edges[key]
@@ -103,8 +157,13 @@ def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
     tx, ty, tz = spec.target
     parts, source_volume, tables = [], 0.0, []
     weight_name = "mass" if spec.density else "volume"
+    unestimated_count = 0
 
-    for chunk in _chunks(spec.source):
+    for raw_chunk in _chunks(spec.source):
+        chunk, n_sent = _filter_sentinel_chunk(raw_chunk, spec)
+        unestimated_count += n_sent
+        if chunk.empty:
+            continue
         sx, sy, sz = _sizes(chunk, spec)
         volume = sx * sy * sz
         source_volume += float(volume.sum())
@@ -172,6 +231,10 @@ def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
         "grade_weighting": weight_name,
         "source_volume_by_category": by_category,
     }
+    if spec.unestimated_action == "drop":
+        summary["unestimated_dropped"] = unestimated_count
+    elif spec.unestimated_action == "zero_waste":
+        summary["unestimated_zeroed"] = unestimated_count
     if not spec.source.lower().endswith(".dat"):
         from ..io.blockmodel import parse_csv_comment_metadata
 

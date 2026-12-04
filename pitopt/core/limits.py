@@ -15,9 +15,19 @@ import platform
 import re
 import subprocess
 
-BYTES_PER_ARC = 620          # per arc of the template upper bound (edge blocks have fewer): 9.5 GB / 15.1 M measured
+BYTES_PER_ARC = 620          # NetworkX DiGraph edge tuples: 9.5 GB / 15.1 M measured on 230,164-block model
+# SciPy CSR + csgraph.maximum_flow: arcs int64 (16 B) + COO rows/cols/caps (24 B) + CSR data/indices (12 B)
+# + Dinic residual graph & flow/residual CSRs (~88 B) ≈ 140 B/arc (75,696 blocks / ~5.5M arcs ≈ 1.07 GB vs 0.82 GB RSS).
+BYTES_PER_ARC_SCIPY = 140
 BYTES_PER_BLOCK = 4_000
 SAFETY = 0.85                # leave the rest for the OS, the UI server and the reports
+
+_BYTES_PER_ARC_BY_METHOD = {
+    "preflow_push": BYTES_PER_ARC,
+    "networkx": BYTES_PER_ARC,
+    "scipy_dinic": BYTES_PER_ARC_SCIPY,
+    "edmonds_karp": BYTES_PER_ARC_SCIPY,
+}
 
 
 class ModelTooLarge(ValueError):
@@ -35,14 +45,16 @@ def _macos_available_memory_bytes() -> int | None:
             m = re.search(rf"^{re.escape(key)}:\s+(\d+)\.", out, re.M)
             if m:
                 pages += int(m.group(1))
-        if pages > 0:
-            return pages * page_size
+        free = pages * page_size if pages > 0 else 0
     except Exception:
-        pass
+        free = 0
     try:
-        return int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+        total = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
     except (ValueError, OSError, AttributeError):
-        return None
+        return free or None
+    # macOS compresses and swaps instead of killing a process, and vm_stat's "free" is only the instantaneous
+    # slack (it was 1.4 GB on a busy 8 GB Mac for a run that peaks at 1.55 GB). Judge against half of physical RAM.
+    return max(free, total // 2)
 
 
 def _windows_available_memory_bytes() -> int | None:
@@ -90,17 +102,30 @@ def available_memory_bytes() -> int | None:
         return None
 
 
-def estimate_solver_bytes(n_blocks: int, arcs_upper_bound: int) -> int:
-    return int(arcs_upper_bound) * BYTES_PER_ARC + int(n_blocks) * BYTES_PER_BLOCK
+def estimate_solver_bytes(n_blocks: int, arcs_upper_bound: int, method: str = "preflow_push") -> int:
+    bytes_per_arc = _BYTES_PER_ARC_BY_METHOD.get(method)
+    if bytes_per_arc is None:
+        raise ValueError(f"unknown solver method {method!r}; expected one of {tuple(_BYTES_PER_ARC_BY_METHOD)}")
+    return int(arcs_upper_bound) * bytes_per_arc + int(n_blocks) * BYTES_PER_BLOCK
 
 
-def check_solver_memory(n_blocks: int, arcs_upper_bound: int, available: int | None = None) -> dict:
+def check_solver_memory(
+    n_blocks: int,
+    arcs_upper_bound: int,
+    available: int | None = None,
+    method: str = "preflow_push",
+) -> dict:
     """Raises ModelTooLarge when the estimate exceeds what is free; returns the estimate otherwise.
     Set PITOPT_SKIP_MEMORY_CHECK=1 to run anyway (for example with swap you know is large)."""
-    need = estimate_solver_bytes(n_blocks, arcs_upper_bound)
+    need = estimate_solver_bytes(n_blocks, arcs_upper_bound, method=method)
     have = available if available is not None else available_memory_bytes()
-    info = {"blocks": int(n_blocks), "arcs_upper_bound": int(arcs_upper_bound), "need_gb": need / 1e9,
-            "available_gb": None if have is None else have / 1e9}
+    info = {
+        "blocks": int(n_blocks),
+        "arcs_upper_bound": int(arcs_upper_bound),
+        "method": method,
+        "need_gb": need / 1e9,
+        "available_gb": None if have is None else have / 1e9,
+    }
     if have is not None and need > SAFETY * have and not os.environ.get("PITOPT_SKIP_MEMORY_CHECK"):
         raise ModelTooLarge(
             f"Model too large for this machine: {n_blocks:,} blocks and up to {arcs_upper_bound:,} precedence arcs "

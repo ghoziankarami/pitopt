@@ -85,6 +85,8 @@ def write_workbook(
     figures: list[tuple[str, str]] | None = None,
     schedule_best: pd.DataFrame | None = None,
     pushback_candidates: pd.DataFrame | None = None,
+    reserve_statement: pd.DataFrame | None = None,
+    resource_reconciliation: pd.DataFrame | None = None,
 ) -> None:
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         book = writer.book
@@ -99,6 +101,11 @@ def write_workbook(
         _write_frame(writer, "Summary", summary, formats)
         writer.sheets["Summary"].set_column(0, 0, 28)
         writer.sheets["Summary"].set_column(1, 1, 48)
+
+        if reserve_statement is not None and not reserve_statement.empty:
+            _write_frame(writer, "Reserve Statement", reserve_statement, formats)
+        if resource_reconciliation is not None and not resource_reconciliation.empty:
+            _write_frame(writer, "Resource Reconciliation", resource_reconciliation, formats)
 
         if inputs is not None:
             _write_frame(writer, "Input", inputs, formats)
