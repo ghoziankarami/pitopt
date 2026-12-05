@@ -739,10 +739,11 @@ def make_handler(app: App):
                 raise PermissionError(f"symlink tidak diizinkan: {target.name}")
             left = length
             # Validate a complete staged upload before replacing a valid source.
-            # Keep the suffix so DXF/CSV inspection uses the correct reader.
-            with tempfile.NamedTemporaryFile(dir=folder, suffix=target.suffix, delete=False) as f:
-                staged = Path(f.name)
-                try:
+            # Close the temporary file before inspecting/renaming so Windows never hits WinError 32.
+            staged_file = tempfile.NamedTemporaryFile(dir=folder, suffix=target.suffix, delete=False)
+            staged = Path(staged_file.name)
+            try:
+                with staged_file as f:
                     while left:
                         chunk = self.rfile.read(min(1 << 20, left))
                         if not chunk:
@@ -751,11 +752,11 @@ def make_handler(app: App):
                         left -= len(chunk)
                     f.flush()
                     os.fsync(f.fileno())
-                    info = onboard.inspect_file(staged)
-                    json.dumps(info, allow_nan=False)  # reject unusable inspection metadata before replacement
-                    staged.replace(target)
-                finally:
-                    staged.unlink(missing_ok=True)
+                info = onboard.inspect_file(staged)
+                json.dumps(info, allow_nan=False)  # reject unusable inspection metadata before replacement
+                staged.replace(target)
+            finally:
+                staged.unlink(missing_ok=True)
             return {"file": target.name, "bytes": target.stat().st_size, "inspect": info}
 
         def _design_get(self, route: str, q: dict):

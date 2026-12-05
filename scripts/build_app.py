@@ -106,8 +106,15 @@ def main() -> int:
            "--distpath", str(args.out / "dist"), "--workpath", str(args.out / "work"), "--specpath", str(args.out),
            "--collect-submodules", "pitopt", "--exclude-module", "tkinter", "--exclude-module", "pytest",
            "--exclude-module", "IPython"]
+    icon_file = ROOT / "assets" / "icons" / ("PitOpt.icns" if sys.platform == "darwin" else "PitOpt.ico")
+    if icon_file.is_file():
+        cmd += ["--icon", str(icon_file)]
     if importlib.util.find_spec("webview") is not None:
         cmd += ["--collect-submodules", "webview", "--collect-data", "webview"]
+        if sys.platform == "darwin":
+            for mod in ("objc", "Cocoa", "AppKit", "Foundation", "WebKit", "Quartz", "Security", "UniformTypeIdentifiers"):
+                if importlib.util.find_spec(mod) is not None:
+                    cmd += ["--hidden-import", mod]
     for pkg in ("pitopt", "plotly", "matplotlib", "ezdxf"):
         cmd += ["--collect-data", pkg]
     for src, dst in ENGINE_DATA:

@@ -91,11 +91,35 @@ def _wait_ready(port: int, timeout_s: float = 10.0) -> bool:
     return False
 
 
+def _open_native_url(url: str) -> int | None:
+    """Open an already-running local PitOpt URL inside a native pywebview window."""
+    try:
+        import webview  # type: ignore[import-not-found]
+    except Exception as exc:  # noqa: BLE001
+        print(f"native window unavailable (import): {exc!r}")
+        return None
+    try:
+        webview.create_window(
+            "PitOpt — Open-Pit Reserve & Mine Planning",
+            url,
+            width=1360,
+            height=860,
+            min_size=(960, 640),
+            background_color="#18222D",
+        )
+        webview.start()
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"native window unavailable (start): {exc!r}")
+        return None
+
+
 def _run_native_window(root: Path, port: int) -> int | None:
     """Launch PitOpt inside a native pywebview desktop window. Returns None if pywebview is unavailable."""
     try:
         import webview  # type: ignore[import-not-found]
-    except ImportError:
+    except Exception as exc:  # noqa: BLE001
+        print(f"native window unavailable (import): {exc!r}")
         return None
 
     from pitopt.ui.server import make_server
@@ -104,7 +128,7 @@ def _run_native_window(root: Path, port: int) -> int | None:
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
-        _wait_ready(port, timeout_s=10.0)
+        _wait_ready(port, timeout_s=15.0)
         url = f"http://127.0.0.1:{port}/"
         webview.create_window(
             "PitOpt — Open-Pit Reserve & Mine Planning",
@@ -112,8 +136,12 @@ def _run_native_window(root: Path, port: int) -> int | None:
             width=1360,
             height=860,
             min_size=(960, 640),
+            background_color="#18222D",
         )
         webview.start()
+    except Exception as exc:  # noqa: BLE001
+        print(f"native window failed: {exc!r}")
+        return None
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -134,7 +162,9 @@ def run(argv: list[str] | None = None) -> int:
     if pitopt_running(port):  # before seeding: never move folders a running server has open
         print(f"PitOpt already running on port {port}; opening it")
         if not no_browser:
-            webbrowser.open(f"http://127.0.0.1:{port}/")
+            url = f"http://127.0.0.1:{port}/"
+            if use_browser or _open_native_url(url) is None:
+                webbrowser.open(url)
         return 0
     try:
         for note in seed_projects(bundle_dir(), root):
