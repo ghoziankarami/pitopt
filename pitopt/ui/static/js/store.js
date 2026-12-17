@@ -6,7 +6,7 @@ import { api, qs, clone } from "./util.js";
 
 export const S = {
   projects: [], project: null, scenario: null,
-  demoMode: false, demoRepoUrl: "https://github.com/ghoziankarami/pitopt", appVersion: "1.1.0",
+  demoMode: false, demoRepoUrl: "https://github.com/ghoziankarami/pitopt", appVersion: "1.2.0",
   results: null, freshness: null, selectionVersion: 0, raw: null, cfg: null, error: null, loading: false,
   view: "ringkasan", draft: {}, ve: +localStorage.getItem("pitopt-ve") || 5, theme: localStorage.getItem("pitopt-theme") || "light",
   job: null, compare: {}, pendingFinal: null,

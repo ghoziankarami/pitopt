@@ -8,7 +8,28 @@
 // Keys are Indonesian text with every number replaced by {#}; the English value
 // carries the same {#} in the same order. Text with no entry stays as written and is
 // listed in `missing` (see window.__pitopt.i18n) so gaps are found, not guessed.
-export let lang = localStorage.getItem("pitopt-lang") || "en";
+function detectInitialLang() {
+  try {
+    const qp = new URLSearchParams(location.search).get("lang");
+    if (qp === "en" || qp === "id") {
+      localStorage.setItem("pitopt-lang", qp);
+      localStorage.setItem("orebit-lang", qp);
+      return qp;
+    }
+    const saved = localStorage.getItem("orebit-language-choice") || localStorage.getItem("pitopt-lang") || localStorage.getItem("orebit-lang");
+    if (saved === "en" || saved === "id") return saved;
+    const ref = document.referrer ? new URL(document.referrer).hostname : "";
+    const utm = new URLSearchParams(location.search).get("utm_source") || "";
+    if (/(^|\.)instagram\.com$/i.test(ref) || /Instagram/i.test(navigator.userAgent || "") || /^(instagram|ig)$/i.test(utm)) return "id";
+    if (/^id(-|$)/i.test(navigator.language || "")) return "id";
+    if (/(^|\.)orebit\.id$/i.test(location.hostname || "")) {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      if (/^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(tz)) return "id";
+    }
+  } catch { /* storage/intl unavailable */ }
+  return "en";
+}
+export let lang = detectInitialLang();
 if (lang !== "en" && lang !== "id") lang = "en";
 export const locale = () => (lang === "en" ? "en-US" : "id-ID");
 export const seen = new Set();
@@ -27,7 +48,11 @@ export async function loadDictionary() {
 }
 export function setLang(l) {
   lang = l === "en" ? "en" : "id";
-  localStorage.setItem("pitopt-lang", lang);
+  try {
+    localStorage.setItem("pitopt-lang", lang);
+    localStorage.setItem("orebit-lang", lang);
+    localStorage.setItem("orebit-language-choice", lang);
+  } catch {}
   document.documentElement.lang = lang;
   document.title = "PitOpt";
 }

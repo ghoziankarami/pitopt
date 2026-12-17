@@ -16,438 +16,457 @@
 <meta property="og:image:alt" content="PitOpt results summary and benched pit design">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://pitopt.orebit.id/static/img/og-pitopt-2026-11.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M2 5H20L16.5 10H13L10.5 15H7L5.5 19H2Z' fill='%23C9A97A' stroke='%238A6A3B' stroke-width='1.2'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#f9faf6">
+<link rel="icon" href="/static/img/pitopt.svg" type="image/svg+xml">
 <style>
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Medium.ttf") format("truetype");font-weight:500 600;font-display:swap}
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:"Barlow Condensed";src:url("/static/fonts/BarlowCondensed-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
 @font-face{font-family:"IBM Plex Sans";src:url("/static/fonts/IBMPlexSans-var.woff2") format("woff2");font-weight:100 700;font-display:swap}
 @font-face{font-family:"IBM Plex Mono";src:url("/static/fonts/IBMPlexMono-400.woff2") format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:"IBM Plex Mono";src:url("/static/fonts/IBMPlexMono-500.woff2") format("woff2");font-weight:500;font-display:swap}
-:root{--bg:#f6f4ef;--surface:#fff;--ink:#1d2430;--muted:#5b6575;--line:#dcd6c8;--accent:#8a6a3b;--accent-ink:#fff;--gold:#c9a97a;--code:#eceae3}
-:root[data-theme="dark"]{--bg:#12161d;--surface:#1a202b;--ink:#e8ebf1;--muted:#a3adbd;--line:#2b3445;--accent:#d8b78a;--accent-ink:#12161d;--code:#0e1218}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161d;--surface:#1a202b;--ink:#e8ebf1;--muted:#a3adbd;--line:#2b3445;--accent:#d8b78a;--accent-ink:#12161d;--code:#0e1218}}
+:root{--bg:#f9faf6;--surface:#ffffff;--ink:#102f37;--muted:#425e60;--line:#d2dfda;--accent:#08665a;--accent-ink:#076459;--on-accent:#ffffff;--sky:#d8eee4;--rule:#1d665c14;--gold:#c98a1c;--code:#edf4ef}
+:root[data-theme="dark"]{--bg:#0b2229;--surface:#123039;--ink:#f1f8f4;--muted:#b6cec9;--line:#2d5051;--accent:#8ae3c3;--accent-ink:#8ae3c3;--on-accent:#0b2229;--sky:#16423e;--rule:#b5ede310;--code:#122f36}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b2229;--surface:#123039;--ink:#f1f8f4;--muted:#b6cec9;--line:#2d5051;--accent:#8ae3c3;--accent-ink:#8ae3c3;--on-accent:#0b2229;--sky:#16423e;--rule:#b5ede310;--code:#122f36}}
 *{box-sizing:border-box}html,body{margin:0}html{scroll-behavior:smooth}
-body{background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.55}
+body{background:var(--bg);color:var(--ink);font-family:Barlow,system-ui,sans-serif;line-height:1.6}
 a{color:var(--accent)}
-.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+.wrap{width:min(1180px,100% - 64px);margin:0 auto}
 .mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
-header.top{flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:17px;color:var(--ink);text-decoration:none}
-.brand svg{width:24px;height:24px}
-.brand small{font:500 11px "IBM Plex Mono",monospace;color:var(--muted);border:1px solid var(--line);padding:1px 6px;border-radius:4px}
-nav.links{flex-wrap:wrap;display:flex;gap:14px;align-items:center;font-size:14px}
-nav.links a{color:var(--muted);text-decoration:none}nav.links a:hover{color:var(--ink)}
-.tools{display:flex;gap:6px}
-.tools button{font:inherit;font-size:12px;padding:4px 10px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;cursor:pointer}
-.tools button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;align-items:center;padding:56px 0 48px}
-h1{font-size:clamp(30px,4.2vw,46px);line-height:1.1;margin:0 0 18px;font-weight:650;letter-spacing:-.015em}
-.lead{font-size:17px;color:var(--muted);margin:0 0 24px;max-width:540px}
-.cta{display:flex;gap:10px;flex-wrap:wrap}
-.btn{display:inline-block;padding:10px 16px;border-radius:6px;border:1px solid var(--ink);text-decoration:none;font-weight:600;font-size:15px;color:var(--ink)}
-.btn.primary{background:var(--ink);color:var(--bg)}
-.facts{margin:22px 0 0;font:13px "IBM Plex Mono",monospace;color:var(--muted)}
-.shot{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface);box-shadow:0 14px 40px -18px rgba(20,24,32,.35)}
-.shot img,.shot video{display:block;width:100%;height:auto}
-.shot figcaption,.cap{font-size:12px;color:var(--muted);padding:8px 12px;border-top:1px solid var(--line)}
-.nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.nums div{padding:16px 18px;border-left:1px solid var(--line)}.nums div:first-child{border-left:0}
-.nums b{display:block;font:500 26px "IBM Plex Mono",monospace;letter-spacing:-.02em}
-.nums span{font-size:12px;color:var(--muted)}
-.note{font-size:12px;color:var(--muted);margin:8px 0 0}
-section{padding:56px 0 0;scroll-margin-top:8px}
-h2{font-size:24px;margin:0 0 6px;font-weight:620;letter-spacing:-.01em}
-h3{font-size:15px;margin:0 0 4px;font-weight:620}
-.sub{color:var(--muted);margin:0 0 24px;max-width:640px}
-.legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0 0 14px;font-size:13px}
-.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink)}
-.table-wrap{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-table.cmp{width:100%;border-collapse:collapse;font-size:14px}
-table.cmp th,table.cmp td{padding:11px 14px;text-align:left;border-top:1px solid var(--line);vertical-align:top}
-table.cmp thead th{border-top:0;background:var(--code);font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink)}
-table.cmp td.col-mode,table.cmp th.col-mode{width:180px;white-space:nowrap}
-table.cmp .st{display:inline-flex;align-items:center;gap:6px;font-weight:600}
-table.cmp .st small{font-weight:400;color:var(--muted);font-size:12.5px}
-.tut{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:32px;align-items:start}
-.hero>div,.flow>div,.tut>div,.os>div{min-width:0}
-.tut-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
-.tut-stats div{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--surface)}
-.tut-stats b{display:block;font:500 15px "IBM Plex Mono",monospace;color:var(--ink)}
-.tut-stats span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
-.video{max-width:960px}
-.video video{aspect-ratio:16/9;background:#11151b}
-.flow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:36px;align-items:start}
-.flow .shots{display:grid;gap:18px}
-ol.steps{list-style:none;margin:0;padding:0;counter-reset:s}
-ol.steps li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;padding:13px 0;border-top:1px solid var(--line)}
-ol.steps li:before{content:counter(s,decimal-leading-zero);font:500 12px "IBM Plex Mono",monospace;color:var(--accent);padding-top:3px}
-ol.steps b{display:block;font-weight:600}ol.steps span{color:var(--muted);font-size:14.5px}
-.feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px;border-top:1px solid var(--line)}
-.feats div{padding:16px 0;border-bottom:1px solid var(--line)}
-.feats p{margin:0;font-size:14px;color:var(--muted)}
-.feats code,.limits code{font:12.5px "IBM Plex Mono",monospace;background:var(--code);padding:1px 4px;border-radius:3px}
-.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px;border-top:1px solid var(--line)}
-.cols div{padding:16px 0 0}.cols p{margin:0;font-size:14px;color:var(--muted)}
-.limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;border-top:1px solid var(--line)}
-.limits div{padding:16px 0;border-bottom:1px solid var(--line)}.limits p{margin:0;font-size:14px;color:var(--muted)}
-.os{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.os h3{font-size:13px;margin:0 0 6px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-pre{margin:0;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:11px 13px;overflow-x:auto;max-width:100%;font:13px "IBM Plex Mono",monospace}
-.cli{margin-top:22px}.cli h3{margin-bottom:8px}
-footer{margin-top:64px;padding:24px 0 40px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
-footer p{margin:0;max-width:640px}footer a{color:var(--muted)}
-@media(max-width:860px){.nums b{font-size:22px}.hero,.flow,.tut{grid-template-columns:minmax(0,1fr)}.hero{padding-top:32px}.nums{grid-template-columns:repeat(2,1fr)}.nums div:nth-child(odd){border-left:0}.nums div{border-top:1px solid var(--line)}.cols,.os,.feats,.limits,.tut-stats{grid-template-columns:minmax(0,1fr)}nav.links{gap:12px}nav.links a.hide-s{display:none}table.cmp{font-size:13px}table.cmp th,table.cmp td{padding:9px 8px}table.cmp td.col-mode,table.cmp th.col-mode{width:auto;white-space:normal}table.cmp .st{flex-direction:column;align-items:flex-start;gap:1px}table.cmp .st small{font-size:11.5px}}
+.terrain{background:radial-gradient(ellipse at 74% 48%,#193f42,transparent 54%),#071c21;overflow:hidden;color:#f8faf1;--muted:#c8dfde;--accent:#ffcc74;--accent-ink:#ffcc74;--on-accent:#172827}
+.kicker{display:flex;align-items:center;gap:12px;color:var(--accent-ink);font:700 13px/1.5 Barlow,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.1em;margin:0 0 15px}
+.kicker::before{content:"";width:30px;height:3px;background:var(--accent);flex:none}
+.hero{width:min(1320px,100% - 80px);display:grid;grid-template-columns:41% 57%;gap:2%;align-items:center;padding-block:clamp(38px,4vw,80px);text-align:left}
+.hero h1{margin:0}
+.hero h1 em{display:block;font-style:normal;color:var(--accent)}
+.hero .lead{color:var(--muted);margin:22px 0 0;max-width:490px}
+.cta{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:28px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:46px;padding:12px 20px;border-radius:8px;border:1px solid var(--line);background:var(--surface);text-decoration:none;font:700 16px/1.25 Barlow,system-ui,sans-serif;color:var(--ink);transition:filter .15s,border-color .15s,transform .15s}
+.btn:hover{border-color:var(--accent);text-decoration:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.text-link{display:inline-flex;align-items:center;gap:8px;min-height:44px;font:700 16px/1.25 Barlow,system-ui,sans-serif;color:var(--accent-ink);text-decoration:none}
+.text-link:hover{text-decoration:underline}
+.model{margin:0;position:relative;isolation:isolate;font-size:15px}
+.model::before{content:"";position:absolute;z-index:-1;inset:0 -15%;background:repeating-linear-gradient(32.2deg,#90daba25 0 1px,transparent 1px 36px),repeating-linear-gradient(-32.2deg,#90daba25 0 1px,transparent 1px 36px);mask-image:radial-gradient(ellipse closest-side,black 60%,transparent)}
+.model img{width:100%;height:auto}
+.model.ready img,.model canvas,.model .period,.model figcaption{display:none}
+.model.ready canvas{display:block;width:100%;aspect-ratio:1.24}
+.model.ready figcaption{display:block;color:var(--muted);text-align:center;font-size:14px}
+.model figcaption a{white-space:nowrap;color:inherit;text-decoration:underline}
+.pit-key{display:block;color:#ffdc82;font-weight:700;margin-bottom:4px}
+.pit-key:before{content:"";display:inline-block;width:10px;height:10px;background:currentColor;margin-right:7px}
+.model.ready .period{display:flex;align-items:center;gap:14px;max-width:540px;margin:0 auto 10px;font-weight:700}
+.period input{flex:1;min-width:0;width:0;height:44px;cursor:ew-resize;accent-color:var(--accent)}
+.period output{font-variant-numeric:tabular-nums;color:var(--accent)}
+.period button{border:1px solid #cdb484;color:var(--accent);width:44px;height:44px;border-radius:50%;background:none;cursor:pointer}
+.period button:after{content:'▶'}
+.period button[aria-pressed=true]:after{content:'Ⅱ'}
+.contribution{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;padding-block:26px;border-bottom:1px solid var(--line);font-size:20px}
+.contribution a{display:inline-block;border-radius:8px;background:#ffda85;color:#213339;font-size:16px;font-weight:700;text-decoration:none;padding:12px 18px}
+.contribution a:hover{text-decoration:underline}
+.pit-tour{background:var(--surface);padding-block:clamp(40px,6vw,96px)}
+.pit-tour .wrap{display:grid;grid-template-columns:34% 60%;gap:6%;align-items:center}
+.pit-tour video{display:block;width:100%;aspect-ratio:1.6;border-radius:10px;background:#061b21}
+.pit-tour h2{margin:0 0 16px}
+.pit-tour p:not(.kicker){font-size:18px;color:var(--muted)}
+@media(max-width:900px){.pit-tour .wrap{grid-template-columns:1fr;gap:24px}.model{width:min(620px,100%);margin:auto}}
+.sec{padding-block:64px}
+.eco-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:32px}
+.wcard{display:flex;flex-direction:column;gap:14px;padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:16px}
+.wcard .app-k{font:700 13px/1.4 Barlow,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink)}
+.wcard h3{margin:0}
+.wcard p{margin:0;font-size:17px;line-height:1.5;color:var(--muted)}
+.wcard img{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;object-position:top;border-radius:7px;border:1px solid var(--line);margin-top:auto}
+.wcard .actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:4px}
+.wcard .btn{padding:10px 15px;font-size:15px;min-height:42px}
+.learn-strip{border-radius:22px;background:linear-gradient(110deg,#d3ede6,#fbf4cf);color:#102f37;display:grid;align-items:center;grid-template-columns:1.15fr 1fr;gap:28px;overflow:hidden;padding:clamp(28px,4vw,52px);--muted:#334e4c;--accent-ink:#065c50;--accent:#065c50}
+.learn-strip h2{color:#102f37;margin:0}
+.learn-strip p:not(.kicker){font-size:18px;line-height:1.5;color:#334e4c;margin:15px 0 20px;max-width:490px}
+.learn-strip img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid #0b333322;box-shadow:0 14px 32px rgba(11,34,41,.16)}
+.ai-split{display:grid;grid-template-columns:.92fr 1.08fr;gap:6%;align-items:center}
+.ai-split p:not(.kicker){font-size:18px;line-height:1.55;color:var(--muted);margin:18px 0 0;max-width:490px}
+.ai-split blockquote{margin:20px 0;padding-left:16px;border-left:3px solid var(--accent);font-size:18px;line-height:1.5;color:var(--ink)}
+.ai-split figure{margin:0}
+.ai-split video{display:block;width:100%;height:auto;aspect-ratio:1.6;border-radius:12px;background:#0b2229}
+.ai-split figcaption{margin-top:8px;font-size:14px;color:var(--muted)}
+.compare{padding:30px 0 50px}
+.compare table{width:100%;border-collapse:collapse;margin-top:22px;text-align:left;table-layout:fixed}
+.compare th,.compare td{padding:16px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.compare thead{color:var(--accent-ink)}
+.compare th:first-child{width:41%;padding-left:0}
+@media(max-width:520px){.compare table{font-size:14px;line-height:1.35}.compare td span{display:block}.compare th,.compare td{padding:12px 4px}}
+.proof-strip{list-style:none;margin:0;padding:18px 0;display:flex;flex-wrap:wrap;justify-content:space-around;gap:10px 28px;border-block:1px solid var(--line)}
+.proof-strip a{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--muted);text-decoration:none;font:600 15px/1.4 Barlow,system-ui,sans-serif}
+.proof-strip a:hover{color:var(--accent-ink);text-decoration:underline}
+.install-band{background:var(--code);border-top:1px solid var(--line);padding-block:68px;margin-top:48px}
+.os{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:28px}
+.os>div{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0}
+.os h3{font-size:13px!important;margin:0 0 10px;font-weight:700;color:var(--accent-ink);text-transform:uppercase;letter-spacing:.08em}
+pre{margin:0;background:#0c2026;color:#e8f3ef;border-radius:8px;padding:12px 14px;overflow-x:auto;max-width:100%;font:13px/1.55 "IBM Plex Mono",monospace}
+.note{font-size:14px;color:var(--muted);margin:16px 0 0}
+@media(max-width:900px){.wrap{width:calc(100% - 40px)}.hero,.eco-grid,.learn-strip,.ai-split,.os{grid-template-columns:minmax(0,1fr);gap:22px}.hero{padding-block:32px}}
+.ob-controls button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 </style>
+<!-- ob:chrome-css -->
+<style>
+/* Orebit shared chrome: brand lockup, header, footer.
+   Source of truth: sites/_shared/chrome/. sync.py inlines this file into every page;
+   never edit an inlined copy. Palette & typography match orebit.id + Orebit Explain. */
+.ob-header,.ob-footer{--ob-bg:var(--color-bg,var(--bg,#f9faf6));--ob-ink:var(--color-text,var(--text,var(--ink,#102f37)));--ob-line:var(--color-divider,var(--line,#d2dfda));--ob-accent:var(--color-accent-ink,var(--accent-ink,var(--accent,var(--color-accent,#076459))));--ob-cta-bg:#12675e;--ob-muted:color-mix(in srgb,var(--ob-ink) 64%,transparent);font-family:Barlow,var(--font-body,system-ui),-apple-system,sans-serif;color:var(--ob-ink);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+html[data-theme="dark"] .ob-header,[data-theme="dark"] .ob-header{--ob-cta-bg:#157a6e}
+.ob-wrap{width:min(1180px,100% - 40px);margin-inline:auto}
+.ob-brand{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--ob-ink)!important;line-height:1;white-space:nowrap;flex:none}
+.ob-brand img{width:28px;height:28px;object-fit:contain;flex:none;display:block;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.ob-wordmark{font:700 20px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:-.02em;text-transform:none;color:var(--ob-ink)}
+.ob-product{font:600 14.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:0;text-transform:none;color:var(--ob-accent);padding-left:9px;border-left:1px solid var(--ob-line)}
+.ob-top{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--ob-bg) 94%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--ob-line);box-shadow:0 1px 0 color-mix(in srgb,var(--ob-ink) 4%,transparent),0 6px 20px -14px rgba(11,34,41,.16)}
+.ob-bar{position:relative;max-width:1240px;margin-inline:auto;height:64px;padding:0 clamp(14px,3vw,24px);display:flex;align-items:center;flex-wrap:nowrap;gap:clamp(10px,1.8vw,20px)}
+.ob-top a,.ob-top button,.ob-top label{min-width:0;min-height:0;box-sizing:border-box}
+.ob-toggle{position:absolute;opacity:0;pointer-events:none;width:0;height:0;margin:0}
+.ob-burger{display:none}
+.ob-drawer{display:contents}
+.ob-nav{display:flex;align-self:stretch;align-items:center;gap:clamp(12px,1.8vw,22px);margin-left:clamp(4px,1.5vw,18px);margin-right:auto}
+.ob-nav a{flex:none;display:inline-flex;align-items:center;min-height:40px;text-decoration:none;font:600 15px/1 Barlow,system-ui,-apple-system,sans-serif;white-space:nowrap;color:var(--ob-ink);border-bottom:2px solid transparent;transition:color .15s,background-color .15s,border-color .15s}
+.ob-nav a:hover,.ob-nav a[aria-current]{color:var(--ob-accent);border-bottom-color:currentColor}
+.ob-controls{display:flex;align-items:center;gap:6px;flex:none}
+.ob-controls:empty{display:none}
+.ob-controls button,.ob-controls>a{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;padding:0 10px;background:color-mix(in srgb,var(--ob-ink) 4%,transparent);border:1px solid var(--ob-line);border-radius:8px;color:var(--ob-ink);font:700 12.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:.02em;text-decoration:none;cursor:pointer;transition:border-color .15s,color .15s,background-color .15s}
+.ob-controls button:hover,.ob-controls>a:hover{border-color:var(--ob-accent);color:var(--ob-accent);background:color-mix(in srgb,var(--ob-accent) 10%,transparent)}
+.ob-cta{display:inline-flex;align-items:center;justify-content:center;flex:none;height:38px;padding:0 16px;border-radius:8px;background:var(--ob-cta-bg);color:#fff!important;font:700 14.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:.005em;text-decoration:none;white-space:nowrap;box-shadow:0 1px 2px rgba(11,34,41,.16);transition:filter .15s}
+.ob-cta:hover{filter:brightness(1.09)}
+.ob-top a:hover{text-decoration:none}
+.ob-top a:focus-visible,.ob-top button:focus-visible{outline:3px solid var(--ob-accent);outline-offset:2px}
+@media(max-width:1080px){
+  .ob-bar{height:56px;padding:0 14px;gap:8px}
+  .ob-bar>.ob-brand{margin-right:auto}
+  .ob-brand{gap:7px}
+  .ob-brand img{width:25px;height:25px}
+  .ob-wordmark{font-size:18.5px}
+  .ob-product{font-size:13.5px;padding-left:7px}
+  .ob-cta{height:34px;padding:0 12px;font-size:13px}
+  .ob-burger{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border-radius:8px;border:1px solid var(--ob-line);background:color-mix(in srgb,var(--ob-ink) 4%,transparent);color:var(--ob-ink);cursor:pointer;user-select:none;transition:border-color .15s,color .15s,background-color .15s}
+  .ob-burger:hover{border-color:var(--ob-accent);color:var(--ob-accent)}
+  .ob-burger .ob-ico-close{display:none}
+  .ob-toggle:checked~.ob-burger{border-color:var(--ob-accent);color:var(--ob-accent);background:color-mix(in srgb,var(--ob-accent) 12%,transparent)}
+  .ob-toggle:checked~.ob-burger .ob-ico-open{display:none}
+  .ob-toggle:checked~.ob-burger .ob-ico-close{display:block}
+  .ob-toggle:focus-visible~.ob-burger{outline:3px solid var(--ob-accent);outline-offset:2px}
+  .ob-drawer{display:none;position:absolute;top:100%;left:0;right:0;z-index:59;background:var(--ob-bg);border-bottom:1px solid var(--ob-line);box-shadow:0 16px 36px -12px rgba(11,34,41,.25);padding:12px 14px 16px;flex-direction:column;gap:12px}
+  .ob-toggle:checked~.ob-drawer{display:flex}
+  .ob-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0;align-self:auto}
+  .ob-nav a{min-height:42px;padding:0 12px;font-size:15px;font-weight:600;border-radius:8px;border:1px solid color-mix(in srgb,var(--ob-line) 75%,transparent);background:color-mix(in srgb,var(--ob-ink) 3%,transparent)}
+  .ob-nav a:last-child:nth-child(odd){grid-column:1/-1}
+  .ob-nav a:hover,.ob-nav a[aria-current]{background:color-mix(in srgb,var(--ob-accent) 13%,transparent);border-color:color-mix(in srgb,var(--ob-accent) 36%,transparent);color:var(--ob-accent);font-weight:700}
+  .ob-controls{padding-top:10px;border-top:1px solid var(--ob-line);justify-content:flex-start;flex-wrap:wrap;gap:8px}
+  .ob-controls button,.ob-controls>a{height:38px;min-width:42px;padding:0 12px;font-size:13px}
+}
+@media(max-width:360px){
+  .ob-bar{padding:0 10px;gap:6px}
+  .ob-brand{gap:6px}
+  .ob-brand img{width:23px;height:23px}
+  .ob-wordmark{font-size:17.5px}
+  .ob-product{display:none}
+  .ob-cta{height:32px;padding:0 10px;font-size:12.5px}
+  .ob-burger{width:34px;height:34px}
+}
+[data-ob-l]{display:none}
+html:not([lang|=id]) [data-ob-l=en],html[lang|=id] [data-ob-l=id]{display:inline}
+.ob-footer{border-top:1px solid var(--ob-line);padding:56px 0 28px;font-size:14px;background:var(--ob-bg)}
+.ob-footer a{color:inherit;text-decoration:none}
+.ob-footer a:hover{color:var(--ob-accent)}
+.ob-footer-grid{display:grid;grid-template-columns:1.5fr repeat(3,1fr);gap:40px}
+.ob-footer-brand p{margin:14px 0 0;color:var(--ob-muted);max-width:300px;line-height:1.6}
+.ob-support{display:inline-flex;align-items:center;gap:8px;margin-top:20px;padding:10px 16px;border-radius:8px;border:1px solid var(--ob-accent);color:var(--ob-accent)!important;font-weight:700;transition:background-color .15s,color .15s}
+.ob-support:hover{background:var(--ob-accent);color:var(--ob-bg)!important}
+.ob-footer-brand .ob-note{margin-top:8px;font-size:12px}
+.ob-col p{margin:0 0 12px;font:700 11.5px/1.4 Barlow,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ob-muted)}
+.ob-col a{display:block;padding:5px 0}
+.ob-footer-bottom{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-top:44px;padding-top:20px;border-top:1px solid var(--ob-line);color:var(--ob-muted);font-size:12px}
+.ob-social{display:flex;gap:8px}
+.ob-social a{display:inline-flex;width:40px;height:40px;align-items:center;justify-content:center;border:1px solid var(--ob-line);border-radius:8px}
+.ob-social a:hover{border-color:var(--ob-accent);color:var(--ob-accent)}
+.ob-social svg{width:17px;height:17px}
+.ob-footer a:focus-visible{outline:3px solid var(--ob-accent);outline-offset:3px}
+@media(max-width:820px){.ob-footer-grid{grid-template-columns:1fr 1fr}.ob-footer-brand{grid-column:1/-1}}
+/* One type scale matching orebit.id landing (home.css): add class="ob-type" to <body>. */
+body.ob-type{font-family:Barlow,system-ui,sans-serif;font-size:16px;line-height:1.6}
+body.ob-type :is(h1,h2,h3){font-family:Barlow,system-ui,sans-serif;font-weight:700;line-height:1.08;letter-spacing:-.035em;text-transform:none}
+body.ob-type :is(h1,h2){text-transform:none;text-wrap:balance}
+body.ob-type h1{font-size:clamp(38px,4.25vw,60px);line-height:1.03;letter-spacing:-.048em}
+body.ob-type h2{font-size:clamp(30px,3.2vw,44px)}
+body.ob-type h3{font-size:clamp(23px,2.1vw,29px);line-height:1.12;letter-spacing:-.03em;text-transform:none}
+body.ob-type .ob-lead{font-size:clamp(17px,1.55vw,21px);line-height:1.5}
+@media(max-width:740px){body.ob-type h1{font-size:clamp(30px,9vw,50px)}}
+</style>
+<!-- /ob:chrome-css -->
 </head>
-<body>
-<div class="wrap">
-<header class="top">
-  <a class="brand" href="/" aria-label="PitOpt"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M2 5H20L16.5 10H13L10.5 15H7L5.5 19H2Z" fill="#C9A97A" stroke="#8A6A3B" stroke-width="1.2"/></svg>PitOpt <small>v1.1.0</small></a>
-  <nav class="links"><a class="hide-s" href="#demo-vs-lokal" data-i18n="nCompare">Demo vs Lokal</a><a class="hide-s" href="#video" data-i18n="nVideo">Video</a><a class="hide-s" href="#fitur" data-i18n="nFitur">Fitur</a><a class="hide-s" href="#cara" data-i18n="nCara">Cara pakai</a><a href="#tutorial" data-i18n="nTutorial">Tutorial</a><a class="hide-s" href="#pasang" data-i18n="nPasang">Pasang</a><a class="hide-s" href="#batas" data-i18n="nBatas">Data &amp; batas</a><a href="/demo" data-i18n="nDemo">Demo</a><a href="https://github.com/ghoziankarami/pitopt" target="_blank" rel="noopener noreferrer">GitHub</a>
-    <span class="tools"><button type="button" id="lang-id" data-lang="id" aria-pressed="true">ID</button><button type="button" id="lang-en" data-lang="en" aria-pressed="false">EN</button><button type="button" id="theme-toggle" aria-pressed="false" data-i18n="theme">Gelap</button></span></nav>
-</header>
+<body class="ob-type">
+<!-- ob:header -->
+<header class="ob-header ob-top"><div class="ob-bar">
+<input type="checkbox" id="ob-nav-toggle" class="ob-toggle" aria-label="Toggle navigation menu">
+<!-- ob:slot-lead --><!-- /ob:slot-lead -->
+<a class="ob-brand" href="/" aria-label="Orebit PitOpt"><img src="/static/img/orebit-logo.png" width="28" height="28" alt=""><span class="ob-wordmark">Orebit</span><span class="ob-product">PitOpt</span></a>
+<div class="ob-drawer">
+<nav class="ob-nav" aria-label="Orebit">
+<a href="https://atlas.orebit.id/">GeoAtlas</a>
+<a href="https://geosuite.orebit.id/">GeoSuite</a>
+<a href="https://pitopt.orebit.id/" aria-current="page">PitOpt</a>
+<a href="https://orebit.id/explain/">Explain</a>
+<a href="https://orebit.id/mcp">MCP</a>
+<a href="https://blog.orebit.id/">Wiki</a>
+<a href="/docs/"><span data-ob-l="en">Docs</span><span data-ob-l="id">Panduan</span></a>
+</nav>
+<div class="ob-controls"><!-- ob:slot-controls --><button type="button" id="lang-toggle" aria-label="Switch language" title="Switch language">EN</button><button type="button" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle theme" aria-pressed="false">◐</button><!-- /ob:slot-controls --></div>
+</div>
+<a class="ob-cta" href="/demo"><span data-ob-l="en">Open demo</span><span data-ob-l="id">Buka demo</span></a>
+<label for="ob-nav-toggle" class="ob-burger" aria-label="Menu" title="Menu"><svg class="ob-ico-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg><svg class="ob-ico-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></label>
+</div></header>
+<!-- /ob:header -->
 <main>
-<div class="hero">
+<section class="terrain">
+<div class="wrap hero">
   <div>
-    <h1 data-i18n="h1">Dari block model ke desain pit, dihitung eksak.</h1>
-    <p class="lead" data-i18n="lead">PitOpt mencari batas tambang optimal lewat maximum-closure, memilih pit akhir berdasarkan NPV, lalu menyusun pushback, jadwal produksi, dan desain jenjang dengan ramp. Berjalan di komputer Anda, tanpa internet.</p>
-    <div class="cta"><a class="btn primary" href="/demo" data-i18n="ctaDemo">Buka demo</a><a class="btn" href="#video" data-i18n="ctaVideo">Tonton cara pakai (75 dtk)</a><a class="btn" href="#pasang" data-i18n="ctaInstall">Pasang di komputer</a></div>
-    <p class="facts" data-i18n="facts">AGPL-3.0 · offline · Windows, macOS, Linux · Indonesia &amp; Inggris</p>
+    <p class="kicker" data-i18n="kicker">PitOpt · Open source AGPL-3.0</p>
+    <h1><span data-i18n="h1a">Dari model blok</span> <em data-i18n="h1b">ke batas pit</em></h1>
+    <p class="lead ob-lead" data-i18n="lead">Tentukan batas pit, bandingkan alternatif pushback, lalu susun jadwal produksi. Rancang jenjang dan jalan angkut di komputer Anda.</p>
+    <div class="cta">
+      <a class="btn primary" href="/demo" data-i18n="ctaDemo">Buka demo</a>
+      <a class="text-link" href="#demo-vs-lokal" data-i18n="nCompare">Demo vs desktop →</a>
+    </div>
   </div>
-  <figure class="shot" style="margin:0"><img src="/static/img/summary.webp" width="1600" height="1000" alt="Ringkasan hasil PitOpt untuk dataset porfiri sintetis" fetchpriority="high"><figcaption data-i18n="cap1">Ringkasan hasil, dataset porfiri sintetis bawaan.</figcaption></figure>
-</div>
-
-<div class="nums" role="list">
-  <div role="listitem"><b>75.696</b><span data-i18n="n1">blok dalam model</span></div>
-  <div role="listitem"><b>10</b><span data-i18n="n2">shell revenue factor</span></div>
-  <div role="listitem"><b>3</b><span data-i18n="n3">pushback</span></div>
-  <div role="listitem"><b>19</b><span data-i18n="n4">tahun umur tambang</span></div>
-  <div role="listitem"><b>0 / 0 / 0</b><span data-i18n="n5">pelanggaran verifikasi</span></div>
-</div>
-<p class="note" data-i18n="nnote">Angka dari proyek contoh sintetis yang dapat dibuka di demo; bukan data tambang nyata.</p>
-
-<section id="demo-vs-lokal">
-  <h2 data-i18n="h2m">Demo web vs Instal lokal</h2>
-  <p class="sub" data-i18n="s2m">Coba antarmuka langsung di peramban pada dua proyek studi kasus sintetis, atau pasang gratis di komputer untuk mengolah data Anda sendiri.</p>
-  <div class="legend">
-    <span class="badge"><span aria-hidden="true">✅</span> <span data-i18n="legFull">Jalan penuh</span></span>
-    <span class="badge"><span aria-hidden="true">◐</span> <span data-i18n="legMem">Memori sesi (tidak tersimpan)</span></span>
-    <span class="badge"><span aria-hidden="true">🔒</span> <span data-i18n="legLock">Instal lokal saja</span></span>
-  </div>
-  <div class="table-wrap">
-    <table class="cmp">
-      <thead>
-        <tr>
-          <th data-i18n="mColFeat">Kemampuan</th>
-          <th class="col-mode" data-i18n="mColDemo">Demo web</th>
-          <th class="col-mode" data-i18n="mColLocal">Instal lokal</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td data-i18n="m1f">Jelajah 23 layar hasil, grafik &amp; viewer 3D (studi kasus)</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m1d">Baca penuh</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m1l">Data Anda</small></span></td>
-        </tr>
-        <tr>
-          <td data-i18n="m2f">Desain detail jenjang, sektor &amp; ramp (interaktif)</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">◐</span> <small data-i18n="m2d">Memori sesi</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m2l">Simpan YAML</small></span></td>
-        </tr>
-        <tr>
-          <td data-i18n="m3f">Unduh laporan satuan (Excel, PDF, DXF, HTML 3D)</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m3d">Berkas jadi</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m3l">Satuan + ZIP</small></span></td>
-        </tr>
-        <tr>
-          <td data-i18n="m4f">Unggah block model CSV &amp; topografi DXF/CSV sendiri</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">🔒</span> <small data-i18n="m4d">Lokal saja</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m4l">Penuh</small></span></td>
-        </tr>
-        <tr>
-          <td data-i18n="m5f">Jalankan solver optimasi, ubah parameter &amp; simpan skenario</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">🔒</span> <small data-i18n="m5d">Pra-hitung</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m5l">Penuh</small></span></td>
-        </tr>
-        <tr>
-          <td data-i18n="m6f">Ekspor DXF/XLSX desain baru, paket ZIP, CLI &amp; MCP</td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">🔒</span> <small data-i18n="m6d">Pratinjau</small></span></td>
-          <td class="col-mode"><span class="st"><span aria-hidden="true">✅</span> <small data-i18n="m6l">Penuh</small></span></td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-  <div class="cta" style="margin-top:18px">
-    <a class="btn primary" href="/demo" data-i18n="ctaDemo">Buka demo</a>
-    <a class="btn" href="#pasang" data-i18n="ctaInstall">Pasang di komputer</a>
-  </div>
-  <p class="note"><span data-i18n="mnote">Matriks kanonis seluruh 23 tampilan dan endpoint:</span> <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/FEATURE-MATRIX.md" target="_blank" rel="noopener noreferrer">docs/FEATURE-MATRIX.md</a></p>
-</section>
-
-<section id="video">
-  <h2 data-i18n="h2v">Cara pakai dalam 75 detik</h2>
-  <p class="sub" data-i18n="s2v">Rekaman layar asli aplikasi, satu bab per fitur. Beberapa bagian dipercepat; kecepatannya tertera di pojok layar. Narasi bahasa Inggris, takarir tersedia.</p>
-  <figure class="shot video" style="margin:0">
-    <video controls preload="none" playsinline poster="/media/pitopt-howto-2026-11-poster.jpg" width="1920" height="1080">
-      <source src="/media/pitopt-howto-2026-11.mp4" type="video/mp4">
-      <track kind="captions" src="/media/pitopt-howto-2026-11.en.vtt" srclang="en" label="English">
-    </video>
-    <figcaption data-i18n="capv">Estimasi cepat, parameter, pit by pit, pushback, desain detail, 3D, ekspor. Dataset sintetis.</figcaption>
+  <figure class="model">
+    <canvas role="img" aria-label="Gunung Kencana · PitOpt"></canvas>
+    <div class="period">
+      <button type="button" aria-label="Animasi pit / Animate pit" aria-pressed="false"></button>
+      <label for="stage" data-i18n="stage">Periode</label>
+      <input type="range" min="0" max="11" id="stage" value="7">
+      <output for="stage">07 / 11</output>
+    </div>
+    <img src="/static/img/pitopt-relief.webp" width="977" height="900" alt="Ilustrasi cutaway tambang terbuka dengan jenjang dan jalan angkut" fetchpriority="high">
+    <figcaption><span data-i18n="legend" class="pit-key">Blok yang digali pada periode ini</span><span data-i18n="modelCap">Gunung Kencana · Data emas sintetis</span> · <a href="https://github.com/ghoziankarami/orebit-datasets/tree/main/04-emas-open-pit">Orebit.id</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)</figcaption>
   </figure>
+</div>
 </section>
 
-<section id="fitur">
-  <h2 data-i18n="h2f">Semua fitur</h2>
-  <p class="sub" data-i18n="s2f">Satu aplikasi lokal untuk alur strategis sampai desain awal. Semuanya tersedia di aplikasi desktop; demo web hanya baca.</p>
-  <div class="feats">
-    <div><h3 data-i18n="f1t">Estimasi cepat</h3><p data-i18n="f1p">Satu layar: pilih sampel atau unggah CSV, pra-validasi dan perkiraan RAM instan, jalankan, lalu lihat NPV, tonase, dan pratinjau 3D.</p></div>
-    <div><h3 data-i18n="f2t">Impor data apa adanya</h3><p data-i18n="f2p">Block model CSV dari ekspor Surpac, Datamine, Vulcan, GEMS, Leapfrog; topografi DXF atau CSV XYZ. Kolom dan ukuran blok dikenali otomatis; model sub-sel diregulerkan dengan reblock.</p></div>
-    <div><h3 data-i18n="f3t">QA data</h3><p data-i18n="f3p">Cek grid reguler, cakupan topografi, dan pit yang menyentuh batas model, plus tabel domain × kelas sumber daya sebelum optimasi.</p></div>
-    <div><h3 data-i18n="f4t">Parameter dengan asal-usul</h3><p data-i18n="f4p">Harga, biaya, recovery, dilusi, royalti, lereng. Multi-produk dan by-product. Nilai turunan dihitung langsung; setiap nilai yang tidak Anda isi ditandai asumsi. Skenario bisa digandakan dan disimpan.</p></div>
-    <div><h3 data-i18n="f5t">Pit akhir eksak</h3><p data-i18n="f5p">Setiap shell adalah maximum closure (SciPy Dinic max-flow), diperiksa ulang dengan NetworkX preflow-push dan brute force.</p></div>
-    <div><h3 data-i18n="f6t">Pit by pit</h3><p data-i18n="f6p">Shell bertingkat per revenue factor dengan NPV kasus terbaik, terburuk, dan rata-rata. Pit akhir dipilih dari NPV terdiskonto; Anda bisa memilih shell lain lalu menjalankan ulang.</p></div>
-    <div><h3 data-i18n="f7t">Pushback dan jadwal</h3><p data-i18n="f7p">Pushback otomatis, jadwal per periode dengan batas kapasitas umpan, rencana dibanding kasus terbaik dan terburuk, denah per pushback, periode, atau kedalaman.</p></div>
-    <div><h3 data-i18n="f8t">Sensitivitas</h3><p data-i18n="f8p">NPV pit akhir terhadap faktor harga 70–130%, dengan break-even dan leverage harga.</p></div>
-    <div><h3 data-i18n="f9t">Penampil block model</h3><p data-i18n="f9p">Irisan per bench atau penampang U–S dan B–T, diwarnai kadar, kelas, atau nilai.</p></div>
-    <div><h3 data-i18n="f10t">Desain detail</h3><p data-i18n="f10p">Crest dan sektor geoteknik per azimut, kriteria berm (Ritchie, Ryan, atau dari lereng optimasi), ramp spiral atau switchback dari lebar truk, lalu generate jenjang dan ramp.</p></div>
-    <div><h3 data-i18n="f11t">Validasi dan rekonsiliasi</h3><p data-i18n="f11p">IRA dan lereng overall dihitung ulang dari geometri hasil desain; pelanggaran ditandai per sektor. Tonase dan nilai desain dibandingkan dengan shell optimasi. Penampang 1:1.</p></div>
-    <div><h3 data-i18n="f12t">3D dan penampang</h3><p data-i18n="f12p">Topografi, shell, face position, pushback, dan posisi akhir tiap periode yang bisa diputar. Eksagerasi vertikal 1–10×; tarik garis penampang di denah.</p></div>
-    <div><h3 data-i18n="f13t">Bandingkan skenario</h3><p data-i18n="f13p">Hasil beberapa skenario satu proyek berdampingan.</p></div>
-    <div><h3 data-i18n="f14t">Ekspor</h3><p data-i18n="f14p">Excel, laporan PDF dengan peringatan aktif, permukaan dan jenjang DXF untuk software tambang, viewer 3D HTML yang jalan offline, tabel CSV/XLSX, sesi JSON berisi asal-usul parameter, paket zip.</p></div>
-    <div><h3 data-i18n="f15t">AI Chat, CLI, MCP, dua bahasa</h3><p data-i18n="f15p">Chat AI opsional (OpenRouter gratis satu klik, BYOK, atau Ollama/LM Studio lokal), perintah <code>pitopt validate</code>, <code>run</code>, <code>reblock</code>, <code>ui</code>, dan server MCP lokal. Antarmuka Indonesia atau Inggris, mode gelap.</p></div>
-  </div>
-</section>
-
-<section id="cara">
-  <div class="flow">
+<section class="pit-tour">
+  <div class="wrap">
     <div>
-      <h2 data-i18n="h2a">Cara pakai, langkah demi langkah</h2>
-      <p class="sub" data-i18n="s2a">Dengan data Anda sendiri di aplikasi desktop. Di demo web, langkah 1–3 dilewati dan hasilnya sudah dihitung.</p>
-      <ol class="steps">
-        <li><div><b data-i18n="a1t">Pasang dan buka</b><span data-i18n="a1p">Jalankan peluncur (lihat Pasang). Aplikasi terbuka di peramban pada http://127.0.0.1:8765.</span></div></li>
-        <li><div><b data-i18n="a2t">Muat data</b><span data-i18n="a2p">Estimasi Cepat untuk hasil kilat, atau Kelola → Proyek baru untuk wizard lengkap. Unggah block model CSV dan, bila ada, topografi DXF atau XYZ.</span></div></li>
-        <li><div><b data-i18n="a3t">Isi parameter</b><span data-i18n="a3p">Periksa kolom koordinat dan ukuran blok, lalu isi harga, biaya, recovery, lereng, dan kapasitas atau umur tambang. Yang tidak diisi tercatat sebagai asumsi.</span></div></li>
-        <li><div><b data-i18n="a4t">Jalankan</b><span data-i18n="a4p">Klik Jalankan optimasi. Model kecil selesai dalam detik; model ratusan ribu blok bisa butuh menit. RAM diperiksa sebelum mulai.</span></div></li>
-        <li><div><b data-i18n="a5t">Baca peringatan dan ringkasan</b><span data-i18n="a5p">QA Data dan kotak peringatan di Ringkasan menunjukkan apa yang perlu dicek sebelum angka dipakai.</span></div></li>
-        <li><div><b data-i18n="a6t">Tetapkan pit akhir</b><span data-i18n="a6p">Di Pit by Pit, terima rekomendasi atau klik shell lain dan jalankan ulang.</span></div></li>
-        <li><div><b data-i18n="a7t">Tinjau pushback dan jadwal</b><span data-i18n="a7p">Denah per pushback dan periode, tabel rencana per periode, NPV kasus terbaik dan terburuk.</span></div></li>
-        <li><div><b data-i18n="a8t">Rancang jenjang</b><span data-i18n="a8p">Desain Detail: atur sektor dan ramp, Generate, lalu perbaiki yang ditandai di Validasi.</span></div></li>
-        <li><div><b data-i18n="a9t">Ekspor</b><span data-i18n="a9p">Unduh Excel, PDF, DXF, atau viewer 3D, atau semuanya sekaligus sebagai zip.</span></div></li>
-      </ol>
+      <p class="kicker" data-i18n="tour">Di dalam PitOpt</p>
+      <h2 data-i18n="filmTitle">Dari batas pit ke jadwal produksi.</h2>
+      <p data-i18n="filmBody">Bandingkan nilai tiap alternatif pit. Lalu periksa berapa banyak material yang dipindahkan setiap periode.</p>
+      <a href="/demo" class="text-link" data-i18n="openDemo">Coba di demo →</a>
     </div>
-    <div class="shots">
-      <figure class="shot" style="margin:0"><img src="/static/img/pitbypit.webp" width="1600" height="1000" loading="lazy" alt="Grafik pit by pit dengan pit akhir RF 0,50"><figcaption data-i18n="cap3">Pit by pit: satu batang per shell, pit akhir dipilih dari NPV terdiskonto.</figcaption></figure>
-      <figure class="shot" style="margin:0"><img src="/static/img/pushback.webp" width="1600" height="1000" loading="lazy" alt="Denah pit akhir per pushback dan tabel pushback"><figcaption data-i18n="cap2">Pushback dan jadwal periode untuk dataset yang sama.</figcaption></figure>
-      <figure class="shot" style="margin:0"><img src="/static/img/design.webp" width="1600" height="1000" loading="lazy" alt="Layar Generate &amp; Tinjau dengan jenjang dan ramp dalam 3D"><figcaption data-i18n="cap4">Desain detail: 27 jenjang dan ramp spiral, pelanggaran lereng ditampilkan di atas.</figcaption></figure>
-    </div>
+    <video controls playsinline muted preload="none" poster="/static/img/pitopt-plan.webp" src="/static/img/pitopt-plan.mp4" aria-label="PitOpt · Pit by pit"></video>
+  </div>
+</section>
+<aside class="wrap contribution">
+  <strong data-i18n="freePit">Bantu jaga PitOpt tetap terbuka untuk semua.</strong>
+  <a href="https://saweria.co/orebitindonesia" target="_blank" rel="noopener" data-i18n="supportPit">♥ Dukung lewat Saweria ↗</a>
+</aside>
+<section id="fitur" class="wrap sec">
+  <p class="kicker" data-i18n="kStages">Tiga tahap PitOpt</p>
+  <h2 data-i18n="h2f">Apa yang Anda kerjakan?</h2>
+  <div class="eco-grid">
+    <article class="wcard">
+      <span class="app-k">01 / Ultimate Pit</span>
+      <h3 data-i18n="f5t">Batas pit eksak</h3>
+      <p data-i18n="f5p">Hitung shell maximum-closure per revenue factor (SciPy Dinic max-flow), diverifikasi terhadap benchmark MineLib marvin.</p>
+      <img src="/static/img/pitbypit.webp" width="1600" height="1000" loading="lazy" alt="Grafik pit by pit per revenue factor">
+      <div class="actions">
+        <a href="/demo" class="btn primary" data-i18n="ctaDemo">Buka demo</a>
+        <a href="/docs/" class="text-link" data-i18n="docLink">Panduan →</a>
+      </div>
+    </article>
+    <article class="wcard">
+      <span class="app-k">02 / Pushback &amp; Jadwal</span>
+      <h3 data-i18n="f7t">Pushback &amp; NPV</h3>
+      <p data-i18n="f7p">Bandingkan shell bertingkat, urutan pushback, jadwal kapasitas umpan, dan sensitivitas harga 70–130%.</p>
+      <img src="/static/img/pushback.webp" width="1600" height="1000" loading="lazy" alt="Denah pushback dan jadwal periode PitOpt">
+      <div class="actions">
+        <a href="/demo" class="btn primary" data-i18n="ctaDemo">Buka demo</a>
+        <a href="/docs/" class="text-link" data-i18n="docLink">Panduan →</a>
+      </div>
+    </article>
+    <article class="wcard">
+      <span class="app-k">03 / Desain Jenjang</span>
+      <h3 data-i18n="f10t">Jenjang, ramp &amp; ekspor</h3>
+      <p data-i18n="f10p">Terapkan sektor lereng per azimut, ramp spiral/switchback, validasi IRA/OSA otomatis, lalu ekspor DXF, Excel, dan PDF.</p>
+      <img src="/static/img/design.webp" width="1600" height="1000" loading="lazy" alt="Desain 27 jenjang dan ramp spiral 3D di PitOpt">
+      <div class="actions">
+        <a href="/demo" class="btn primary" data-i18n="ctaDemo">Buka demo</a>
+        <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/FEATURE-MATRIX.md" target="_blank" rel="noopener noreferrer" class="text-link" data-i18n="matLink">23 fitur →</a>
+      </div>
+    </article>
   </div>
 </section>
 
-<section id="tutorial">
-  <h2 data-i18n="h2t">Tutorial data nyata: MineLib marvin (Cu-Au)</h2>
-  <p class="sub" data-i18n="s2t">Jalankan PitOpt dari nol pada data tambang tembaga-emas publik nyata (53.271 blok, lisensi CC BY-SA 3.0) hingga ekspor CAD, Excel, dan PDF.</p>
-  <div class="tut">
+<section id="tutorial" class="wrap">
+  <div class="learn-strip">
     <div>
-      <h3 data-i18n="tutStepsTitle">3 perintah dari terminal</h3>
-      <pre>python scripts/fetch_tutorial_data.py
-python -m pitopt validate --config projects/tutorial_marvin/project.yaml
-python -m pitopt run      --config projects/tutorial_marvin/project.yaml</pre>
-      <div class="tut-stats">
-        <div><b>$1,415,655,436</b><span data-i18n="tutStat1">paritas UPIT RF 1.00 vs referensi MineLib</span></div>
-        <div><b>$610,232,204</b><span data-i18n="tutStat2">NPV pit terpilih RF 0.80 (14 periode, 2 pushback)</span></div>
-        <div><b>53,271</b><span data-i18n="tutStat3">blok 30×30×30 m, ~11 dtk via scipy_dinic</span></div>
+      <p class="kicker">MineLib marvin · Cu-Au</p>
+      <h2 data-i18n="h2t">Coba pada 53.271 blok data tambang publik</h2>
+      <p data-i18n="s2t">Jalankan PitOpt dari nol pada dataset MineLib marvin (CC BY-SA 3.0) dengan konfigurasi tutorial. Cocokkan nilai UPIT $1.415.655.436 pada RF 1,00, lalu ekspor CAD dan PDF.</p>
+      <div style="display:flex;gap:18px;flex-wrap:wrap">
+        <a class="text-link" href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md" target="_blank" rel="noopener noreferrer" data-i18n="ctaTut">Buka tutorial lengkap →</a>
+        <a class="text-link" href="/docs/" data-i18n="docLink">Panduan →</a>
       </div>
-      <div class="cta" style="margin-top:16px">
-        <a class="btn primary" href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md" target="_blank" rel="noopener noreferrer" data-i18n="ctaTut">Buka tutorial lengkap (ID / EN)</a>
-        <a class="btn" href="#pasang" data-i18n="ctaInstall">Pasang di komputer</a>
-      </div>
-      <p class="note"><span data-i18n="tnote">Skrip pengunduh data memverifikasi SHA256 resmi dan menjaga lisensi terpisah CC BY-SA 3.0:</span> <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md" target="_blank" rel="noopener noreferrer">docs/TUTORIAL.md</a></p>
     </div>
-    <figure class="shot" style="margin:0"><img src="/static/img/tutorial-marvin.webp" width="1440" height="900" loading="lazy" alt="Ringkasan hasil tutorial MineLib marvin pada PitOpt"><figcaption data-i18n="capt">Ringkasan hasil lokal MineLib marvin (53.271 blok, UPIT $1,415,655,436). Lihat panduan di docs/TUTORIAL.md.</figcaption></figure>
+    <img src="/static/img/tutorial-marvin.webp" width="1440" height="900" loading="lazy" alt="Ringkasan hasil tutorial MineLib marvin pada PitOpt">
   </div>
 </section>
 
-<section id="pasang">
-  <h2 data-i18n="h2c">Pasang di komputer Anda</h2>
-  <p class="sub" data-i18n="s2c">Unduh aplikasi desktop langsung (macOS .dmg atau Windows Setup.exe, tanpa perlu instal Python), atau jalankan dari kode sumber dengan Python 3.10+ dan Git. Data Anda tidak keluar dari komputer.</p>
-  <div class="cta" style="margin-bottom:18px">
-    <a class="btn primary" href="https://github.com/ghoziankarami/pitopt/releases" target="_blank" rel="noopener noreferrer" data-i18n="ctaDesktop">Unduh Aplikasi Desktop (.dmg / .exe)</a>
-    <a class="btn" href="https://github.com/ghoziankarami/pitopt/blob/main/docs/INSTALLATION.md" target="_blank" rel="noopener noreferrer" data-i18n="ctaInstallDoc">Panduan instalasi</a>
+<section id="video" class="wrap sec">
+  <div class="ai-split">
+    <div>
+      <p class="kicker" data-i18n="kAi">AI Chat · Local MCP</p>
+      <h2 data-i18n="h2ai">Tanyakan angka shell dan desain pit Anda</h2>
+      <p data-i18n="s2ai">Bawa block model langsung dari GeoSuite Resource ke PitOpt. Aktifkan AI Chat lokal atau hubungkan Claude, Cursor, dan Codex lewat Orebit MCP.</p>
+      <blockquote data-i18n="aiQuote">“Bandingkan tonase bijih, strip ratio, dan NPV antara RF 0,70 dan RF 0,85.”</blockquote>
+      <a class="text-link" href="https://orebit.id/mcp.html" data-i18n="ctaMcp">Pasang MCP dan cek shell terpilih →</a>
+    </div>
+    <figure>
+      <video controls muted playsinline preload="none" poster="/static/img/pit-chat.webp" src="/static/img/pit-chat.mp4" width="1280" height="800" aria-label="PitOpt AI Chat"></video>
+      <figcaption data-i18n="capv">Buka AI di bilah alat untuk memilih penyedia model.</figcaption>
+    </figure>
   </div>
-  <div class="os">
-    <div><h3>Windows</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
+</section>
+
+<section id="demo-vs-lokal" class="wrap compare">
+  <h2 data-i18n="which">Demo web atau aplikasi desktop?</h2>
+  <table aria-labelledby="compare-by">
+    <thead><tr>
+      <th id="compare-by" scope="col" data-i18n="task">Pekerjaan</th>
+      <th scope="col" data-i18n="web">Demo web</th>
+      <th scope="col">Desktop</th>
+    </tr></thead>
+    <tbody>
+      <tr><th scope="row" data-i18n="example">Buka hasil proyek contoh</th>
+        <td>✅ <span data-i18n="yes">Bisa</span></td><td>✅ <span data-i18n="yes">Bisa</span></td></tr>
+      <tr><th scope="row" data-i18n="adjust">Ubah desain jenjang dan jalan angkut</th>
+        <td>◐ <span data-i18n="session">Selama sesi</span></td><td>✅ <span data-i18n="save">Bisa disimpan</span></td></tr>
+      <tr><th scope="row" data-i18n="own">Optimasi dengan data sendiri</th>
+        <td>🔒 <span data-i18n="local">Khusus desktop</span></td><td>✅ <span data-i18n="yes">Bisa</span></td></tr>
+    </tbody>
+  </table>
+</section>
+<section id="batas" class="wrap">
+  <ul class="proof-strip">
+    <li><a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TECHNICAL.md#what-this-is-not" target="_blank" rel="noopener noreferrer" data-i18n="lnote">Batasan teknis &amp; AGPL-3.0 ↗</a></li>
+    <li><a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/FEATURE-MATRIX.md" target="_blank" rel="noopener noreferrer" data-i18n="matLink2">Demo web vs Desktop ↗</a></li>
+    <li><a href="https://github.com/ghoziankarami/pitopt" target="_blank" rel="noopener noreferrer" data-i18n="srcLink">Kode sumber di GitHub ↗</a></li>
+    <li><a href="https://orebit.id/?feedback=1&amp;from=pitopt#feedback" data-i18n="footFeedback">Kirim masukan (30 dtk) →</a></li>
+  </ul>
+</section>
+
+<section id="pasang" class="install-band">
+  <div class="wrap">
+    <p class="kicker" data-i18n="kInstall">Jalankan lokal</p>
+    <h2 data-i18n="h2c">Pasang di komputer Anda</h2>
+    <p class="ob-lead" style="color:var(--muted);max-width:560px;margin:16px 0 0" data-i18n="s2c">Unduh aplikasi desktop macOS atau Windows untuk memproses CSV &amp; DXF Anda sendiri secara offline, atau jalankan langsung dari sumber.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/ghoziankarami/pitopt/releases" target="_blank" rel="noopener noreferrer" data-i18n="ctaDesktop">Unduh Aplikasi Desktop (.dmg / .exe)</a>
+      <a class="text-link" href="https://github.com/ghoziankarami/pitopt/blob/main/docs/INSTALLATION.md" target="_blank" rel="noopener noreferrer" data-i18n="ctaInstallDoc">Panduan instalasi →</a>
+    </div>
+    <div class="os">
+      <div><h3>Windows</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
 cd pitopt
 PitOpt.bat</pre></div>
-    <div><h3>macOS</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
+      <div><h3>macOS</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
 cd pitopt
 bash PitOpt.command</pre></div>
-    <div><h3>Linux</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
+      <div><h3>Linux</h3><pre>git clone https://github.com/ghoziankarami/pitopt.git
 cd pitopt
 bash scripts/start_ui.sh</pre></div>
+    </div>
+    <p class="note" data-i18n="s2b">Solusi maximum-closure bersifat eksak. Jadwal dan desain awal hanya untuk evaluasi strategis. Estimasi cadangan dan desain rinci memerlukan tinjauan Competent Person.</p>
   </div>
-  <div class="cli"><h3 data-i18n="cliT">Dari baris perintah</h3><pre>source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pitopt validate --config projects/example_tin/project.yaml
-pitopt run      --config projects/example_tin/project.yaml
-pitopt ui</pre></div>
-  <p class="note"><span data-i18n="inote">Tanpa Git: unduh</span> <a href="https://github.com/ghoziankarami/pitopt/archive/refs/heads/main.zip">ZIP</a>. <span data-i18n="inote2">Langkah lengkap dan pemecahan masalah:</span> <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/INSTALLATION.md" target="_blank" rel="noopener noreferrer">docs/INSTALLATION.md</a> · <span data-i18n="inote3">Kode sumber:</span> <a href="https://github.com/ghoziankarami/pitopt" target="_blank" rel="noopener noreferrer">github.com/ghoziankarami/pitopt</a></p>
-</section>
-
-<section id="batas">
-  <h2 data-i18n="h2b">Data dan batasan</h2>
-  <p class="sub" data-i18n="s2b">Closure-nya eksak; sisanya pendekatan. Hasil ini bukan estimasi sumber daya atau cadangan.</p>
-  <div class="limits">
-    <div><h3 data-i18n="d1t">Data di demo</h3><p data-i18n="d1p">Proyek sintetis dari Orebit Datasets: Gunung Kencana Au-Ag (116.056 blok), porfiri tembaga (75.696 blok), dan contoh timah kecil. Bukan data tambang nyata. Demo web hanya baca dan memakai hasil yang sudah dihitung.</p></div>
-    <div><h3 data-i18n="d2t">Data Anda</h3><p data-i18n="d2p">Di aplikasi desktop, berkas disimpan di folder proyek pada komputer Anda dan tidak dikirim ke mana pun.</p></div>
-    <div><h3 data-i18n="b1t">Jadwal berurutan, bukan optimum per blok</h3><p data-i18n="b1p">Jadwal mengisi periode sampai kapasitas mengikuti urutan pushback; blok tidak diurutkan ulang dengan MILP. Jarak angkut dan alat tidak dimodelkan.</p></div>
-    <div><h3 data-i18n="b4t">Satu tujuan, satu model</h3><p data-i18n="b4p">Pabrik atau waste; tanpa stockpile, blending, atau beberapa jalur proses. Satu model estimasi deterministik, tanpa ketidakpastian kadar.</p></div>
-    <div><h3 data-i18n="b2t">Batas ukuran model</h3><p data-i18n="b2p">Graf berada di memori, jadi model dibatasi sekitar ratusan ribu blok. Reblock ke blok lebih besar atau potong area model untuk deposit yang lebih besar.</p></div>
-    <div><h3 data-i18n="b5t">Desain otomatis, bukan desain rinci</h3><p data-i18n="b5p">Jenjang, berm, dan ramp adalah desain awal untuk rekonsiliasi, bukan pengganti desain rinci dan kajian geoteknik.</p></div>
-    <div><h3 data-i18n="b3t">Perlu tinjauan ahli</h3><p data-i18n="b3p">Desain wajib ditinjau Competent Person sesuai standar industri sebelum dipakai.</p></div>
-    <div><h3 data-i18n="b6t">Lisensi</h3><p data-i18n="b6p">Kode AGPL-3.0-only. Font OFL-1.1 dan berkas benchmark MineLib CC BY-SA 3.0 memakai lisensinya sendiri.</p></div>
-  </div>
-  <p class="note"><span data-i18n="lnote">Rincian lengkap:</span> <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TECHNICAL.md#what-this-is-not" target="_blank" rel="noopener noreferrer">TECHNICAL.md: What this is not</a></p>
 </section>
 </main>
-<footer>
-  <p data-i18n="foot">PitOpt adalah perangkat lunak sumber terbuka berlisensi AGPL-3.0, dibuat oleh Orebit. Hasil desain wajib ditinjau Competent Person sebelum dipakai di lapangan.</p>
-  <p><a href="https://orebit.id/verification.html" target="_blank" rel="noopener noreferrer" data-i18n="footVerify">Alur GeoAtlas → GeoSuite → PitOpt</a> · <a href="https://orebit.id/?feedback=1&amp;from=pitopt#feedback" target="_blank" rel="noopener noreferrer" data-i18n="footFeedback">Kirim masukan (30 dtk)</a> · <a href="https://github.com/ghoziankarami/pitopt" target="_blank" rel="noopener noreferrer">github.com/ghoziankarami/pitopt</a></p>
+<!-- ob:footer -->
+<footer class="ob-footer">
+  <div class="ob-wrap">
+    <div class="ob-footer-grid">
+      <div class="ob-footer-brand">
+        <a class="ob-brand" href="https://orebit.id/"><img src="/static/img/orebit-logo.png" width="30" height="30" alt=""><span class="ob-wordmark">Orebit</span></a>
+        <p><span data-ob-l="en">Open tools for geology, maps and mine planning. Built by a geologist in Indonesia.</span><span data-ob-l="id">Alat terbuka untuk geologi, peta, dan perencanaan tambang. Dibuat oleh geolog Indonesia.</span></p>
+        <a class="ob-support" href="https://saweria.co/orebitindonesia"><span aria-hidden="true">♥</span><span data-ob-l="en">Support Orebit</span><span data-ob-l="id">Dukung Orebit</span></a>
+        <p class="ob-note"><span data-ob-l="en">Voluntary. Every tool stays free.</span><span data-ob-l="id">Sukarela. Semua alat tetap gratis.</span></p>
+      </div>
+      <nav class="ob-col" aria-label="Projects">
+        <p><span data-ob-l="en">Projects</span><span data-ob-l="id">Proyek</span></p>
+        <a href="https://atlas.orebit.id/">GeoAtlas</a>
+        <a href="https://geosuite.orebit.id/">GeoSuite</a>
+        <a href="https://pitopt.orebit.id/">PitOpt</a>
+        <a href="https://orebit.id/mcp.html">MCP</a>
+        <a href="https://orebit.id/verification.html"><span data-ob-l="en">Verification</span><span data-ob-l="id">Verifikasi</span></a>
+      </nav>
+      <nav class="ob-col" aria-label="Learn">
+        <p><span data-ob-l="en">Learn</span><span data-ob-l="id">Belajar</span></p>
+        <a href="https://orebit.id/explain/">Orebit Explain</a>
+        <a href="https://orebit.id/docs.html"><span data-ob-l="en">FAQ &amp; guides</span><span data-ob-l="id">FAQ &amp; panduan</span></a>
+        <a href="https://atlas.orebit.id/docs/"><span data-ob-l="en">GeoAtlas docs</span><span data-ob-l="id">Docs GeoAtlas</span></a>
+        <a href="https://geosuite.orebit.id/docs/"><span data-ob-l="en">GeoSuite docs</span><span data-ob-l="id">Docs GeoSuite</span></a>
+        <a href="https://pitopt.orebit.id/docs/"><span data-ob-l="en">PitOpt docs</span><span data-ob-l="id">Docs PitOpt</span></a>
+        <a href="https://blog.orebit.id/">Orebit Wiki</a>
+      </nav>
+      <nav class="ob-col" aria-label="Orebit">
+        <p>Orebit</p>
+        <a href="https://orebit.id/about.html"><span data-ob-l="en">About</span><span data-ob-l="id">Tentang</span></a>
+        <a href="mailto:contact@orebit.id"><span data-ob-l="en">Contact</span><span data-ob-l="id">Kontak</span></a>
+        <a href="https://orebit.id/privacy-policy.html"><span data-ob-l="en">Privacy</span><span data-ob-l="id">Privasi</span></a>
+        <a href="https://geosuite.orebit.id/terms/"><span data-ob-l="en">Licence &amp; terms</span><span data-ob-l="id">Lisensi &amp; ketentuan</span></a>
+      </nav>
+    </div>
+    <div class="ob-footer-bottom">
+      <div class="ob-social">
+        <a href="https://www.instagram.com/orebit.id/" rel="noopener" aria-label="Orebit on Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6" fill="currentColor"/></svg></a>
+        <a href="https://www.linkedin.com/company/orebit-id/" rel="noopener" aria-label="Orebit on LinkedIn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg></a>
+        <a href="https://github.com/ghoziankarami" rel="noopener" aria-label="Orebit source code on GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3.1-.4 6.4-1.5 6.4-7A5.4 5.4 0 0 0 20 4.8 5.1 5.1 0 0 0 19.9 1S18.7.6 16 2.5a13.4 13.4 0 0 0-7 0C6.3.6 5.1 1 5.1 1A5.1 5.1 0 0 0 5 4.8a5.4 5.4 0 0 0-1.5 3.7c0 5.4 3.3 6.6 6.4 7A3.4 3.4 0 0 0 9 18.1V22"/></svg></a>
+      </div>
+      <small>© 2026 Orebit · <span data-ob-l="en">GeoSuite and GeoAtlas are GPL-3.0, PitOpt is AGPL-3.0. Map data keeps its source licence.</span><span data-ob-l="id">GeoSuite dan GeoAtlas berlisensi GPL-3.0, PitOpt AGPL-3.0. Data peta mengikuti lisensi sumbernya.</span></small>
+    </div>
+  </div>
 </footer>
-</div>
+<!-- /ob:footer -->
 <script>
 (function () {
   var dict = {
-    id: {theme:"Gelap",nCompare:"Demo vs Lokal",nVideo:"Video",nFitur:"Fitur",nCara:"Cara pakai",nTutorial:"Tutorial",nPasang:"Pasang",nBatas:"Data & batas",nDemo:"Demo",
-      h1:"Dari block model ke desain pit, dihitung eksak.",
-      lead:"PitOpt mencari batas tambang optimal lewat maximum-closure, memilih pit akhir berdasarkan NPV, lalu menyusun pushback, jadwal produksi, dan desain jenjang dengan ramp. Berjalan di komputer Anda, tanpa internet.",
-      ctaDemo:"Buka demo",ctaVideo:"Tonton cara pakai (75 dtk)",ctaInstall:"Pasang di komputer",facts:"AGPL-3.0 · offline · Windows, macOS, Linux · Indonesia & Inggris",
-      cap1:"Ringkasan hasil, dataset porfiri sintetis bawaan.",
-      n1:"blok dalam model",n2:"shell revenue factor",n3:"pushback",n4:"tahun umur tambang",n5:"pelanggaran verifikasi",
-      nnote:"Angka dari proyek contoh sintetis yang dapat dibuka di demo; bukan data tambang nyata.",
-      h2m:"Demo web vs Instal lokal",s2m:"Coba antarmuka langsung di peramban pada dua proyek studi kasus sintetis, atau pasang gratis di komputer untuk mengolah data Anda sendiri.",
-      legFull:"Jalan penuh",legMem:"Memori sesi (tidak tersimpan)",legLock:"Instal lokal saja",
-      mColFeat:"Kemampuan",mColDemo:"Demo web",mColLocal:"Instal lokal",
-      m1f:"Jelajah 23 layar hasil, grafik & viewer 3D (studi kasus)",m1d:"Baca penuh",m1l:"Data Anda",
-      m2f:"Desain detail jenjang, sektor & ramp (interaktif)",m2d:"Memori sesi",m2l:"Simpan YAML",
-      m3f:"Unduh laporan satuan (Excel, PDF, DXF, HTML 3D)",m3d:"Berkas jadi",m3l:"Satuan + ZIP",
-      m4f:"Unggah block model CSV & topografi DXF/CSV sendiri",m4d:"Lokal saja",m4l:"Penuh",
-      m5f:"Jalankan solver optimasi, ubah parameter & simpan skenario",m5d:"Pra-hitung",m5l:"Penuh",
-      m6f:"Ekspor DXF/XLSX desain baru, paket ZIP, CLI & MCP",m6d:"Pratinjau",m6l:"Penuh",
-      mnote:"Matriks kanonis seluruh 23 tampilan dan endpoint:",
-      h2v:"Cara pakai dalam 75 detik",s2v:"Rekaman layar asli aplikasi, satu bab per fitur. Beberapa bagian dipercepat; kecepatannya tertera di pojok layar. Narasi bahasa Inggris, takarir tersedia.",
-      capv:"Estimasi cepat, parameter, pit by pit, pushback, desain detail, 3D, ekspor. Dataset sintetis.",
-      h2f:"Semua fitur",s2f:"Satu aplikasi lokal untuk alur strategis sampai desain awal. Semuanya tersedia di aplikasi desktop; demo web hanya baca.",
-      f1t:"Estimasi cepat",f1p:"Satu layar: pilih sampel atau unggah CSV, pra-validasi dan perkiraan RAM instan, jalankan, lalu lihat NPV, tonase, dan pratinjau 3D.",
-      f2t:"Impor data apa adanya",f2p:"Block model CSV dari ekspor Surpac, Datamine, Vulcan, GEMS, Leapfrog; topografi DXF atau CSV XYZ. Kolom dan ukuran blok dikenali otomatis; model sub-sel diregulerkan dengan reblock.",
-      f3t:"QA data",f3p:"Cek grid reguler, cakupan topografi, dan pit yang menyentuh batas model, plus tabel domain × kelas sumber daya sebelum optimasi.",
-      f4t:"Parameter dengan asal-usul",f4p:"Harga, biaya, recovery, dilusi, royalti, lereng. Multi-produk dan by-product. Nilai turunan dihitung langsung; setiap nilai yang tidak Anda isi ditandai asumsi. Skenario bisa digandakan dan disimpan.",
-      f5t:"Pit akhir eksak",f5p:"Setiap shell adalah maximum closure (SciPy Dinic max-flow), diperiksa ulang dengan NetworkX preflow-push dan brute force.",
-      f6t:"Pit by pit",f6p:"Shell bertingkat per revenue factor dengan NPV kasus terbaik, terburuk, dan rata-rata. Pit akhir dipilih dari NPV terdiskonto; Anda bisa memilih shell lain lalu menjalankan ulang.",
-      f7t:"Pushback dan jadwal",f7p:"Pushback otomatis, jadwal per periode dengan batas kapasitas umpan, rencana dibanding kasus terbaik dan terburuk, denah per pushback, periode, atau kedalaman.",
-      f8t:"Sensitivitas",f8p:"NPV pit akhir terhadap faktor harga 70–130%, dengan break-even dan leverage harga.",
-      f9t:"Penampil block model",f9p:"Irisan per bench atau penampang U–S dan B–T, diwarnai kadar, kelas, atau nilai.",
-      f10t:"Desain detail",f10p:"Crest dan sektor geoteknik per azimut, kriteria berm (Ritchie, Ryan, atau dari lereng optimasi), ramp spiral atau switchback dari lebar truk, lalu generate jenjang dan ramp.",
-      f11t:"Validasi dan rekonsiliasi",f11p:"IRA dan lereng overall dihitung ulang dari geometri hasil desain; pelanggaran ditandai per sektor. Tonase dan nilai desain dibandingkan dengan shell optimasi. Penampang 1:1.",
-      f12t:"3D dan penampang",f12p:"Topografi, shell, face position, pushback, dan posisi akhir tiap periode yang bisa diputar. Eksagerasi vertikal 1–10×; tarik garis penampang di denah.",
-      f13t:"Bandingkan skenario",f13p:"Hasil beberapa skenario satu proyek berdampingan.",
-      f14t:"Ekspor",f14p:"Excel, laporan PDF dengan peringatan aktif, permukaan dan jenjang DXF untuk software tambang, viewer 3D HTML yang jalan offline, tabel CSV/XLSX, sesi JSON berisi asal-usul parameter, paket zip.",
-      f15t:"AI Chat, CLI, MCP, dua bahasa",f15p:"Chat AI opsional (OpenRouter gratis satu klik, BYOK, atau Ollama/LM Studio lokal), perintah <code>pitopt validate</code>, <code>run</code>, <code>reblock</code>, <code>ui</code>, dan server MCP lokal. Antarmuka Indonesia atau Inggris, mode gelap.",
-      h2a:"Cara pakai, langkah demi langkah",s2a:"Dengan data Anda sendiri di aplikasi desktop. Di demo web, langkah 1–3 dilewati dan hasilnya sudah dihitung.",
-      a1t:"Pasang dan buka",a1p:"Jalankan peluncur (lihat Pasang). Aplikasi terbuka di peramban pada http://127.0.0.1:8765.",
-      a2t:"Muat data",a2p:"Estimasi Cepat untuk hasil kilat, atau Kelola → Proyek baru untuk wizard lengkap. Unggah block model CSV dan, bila ada, topografi DXF atau XYZ.",
-      a3t:"Isi parameter",a3p:"Periksa kolom koordinat dan ukuran blok, lalu isi harga, biaya, recovery, lereng, dan kapasitas atau umur tambang. Yang tidak diisi tercatat sebagai asumsi.",
-      a4t:"Jalankan",a4p:"Klik Jalankan optimasi. Model kecil selesai dalam detik; model ratusan ribu blok bisa butuh menit. RAM diperiksa sebelum mulai.",
-      a5t:"Baca peringatan dan ringkasan",a5p:"QA Data dan kotak peringatan di Ringkasan menunjukkan apa yang perlu dicek sebelum angka dipakai.",
-      a6t:"Tetapkan pit akhir",a6p:"Di Pit by Pit, terima rekomendasi atau klik shell lain dan jalankan ulang.",
-      a7t:"Tinjau pushback dan jadwal",a7p:"Denah per pushback dan periode, tabel rencana per periode, NPV kasus terbaik dan terburuk.",
-      a8t:"Rancang jenjang",a8p:"Desain Detail: atur sektor dan ramp, Generate, lalu perbaiki yang ditandai di Validasi.",
-      a9t:"Ekspor",a9p:"Unduh Excel, PDF, DXF, atau viewer 3D, atau semuanya sekaligus sebagai zip.",
-      cap3:"Pit by pit: satu batang per shell, pit akhir dipilih dari NPV terdiskonto.",
-      cap2:"Pushback dan jadwal periode untuk dataset yang sama.",
-      cap4:"Desain detail: 27 jenjang dan ramp spiral, pelanggaran lereng ditampilkan di atas.",
-      h2t:"Tutorial data nyata: MineLib marvin (Cu-Au)",s2t:"Jalankan PitOpt dari nol pada data tambang tembaga-emas publik nyata (53.271 blok, lisensi CC BY-SA 3.0) hingga ekspor CAD, Excel, dan PDF.",
-      tutStepsTitle:"3 perintah dari terminal",
-      tutStat1:"paritas UPIT RF 1.00 vs referensi MineLib",tutStat2:"NPV pit terpilih RF 0.80 (14 periode, 2 pushback)",tutStat3:"blok 30×30×30 m, ~11 dtk via scipy_dinic",
-      ctaTut:"Buka tutorial lengkap (ID / EN)",capt:"Ringkasan hasil lokal MineLib marvin (53.271 blok, UPIT $1,415,655,436). Lihat panduan di docs/TUTORIAL.md.",
-      tnote:"Skrip pengunduh data memverifikasi SHA256 resmi dan menjaga lisensi terpisah CC BY-SA 3.0:",
-      h2c:"Pasang di komputer Anda",s2c:"Unduh aplikasi desktop langsung (macOS .dmg atau Windows Setup.exe, tanpa perlu instal Python), atau jalankan dari kode sumber dengan Python 3.10+ dan Git. Data Anda tidak keluar dari komputer.",
-      ctaDesktop:"Unduh Aplikasi Desktop (.dmg / .exe)",ctaInstallDoc:"Panduan instalasi",
-      cliT:"Dari baris perintah",inote:"Tanpa Git: unduh",inote2:"Langkah lengkap dan pemecahan masalah:",inote3:"Kode sumber:",
-      h2b:"Data dan batasan",s2b:"Closure-nya eksak; sisanya pendekatan. Hasil ini bukan estimasi sumber daya atau cadangan.",
-      d1t:"Data di demo",d1p:"Proyek sintetis dari Orebit Datasets: Gunung Kencana Au-Ag (116.056 blok), porfiri tembaga (75.696 blok), dan contoh timah kecil. Bukan data tambang nyata. Demo web hanya baca dan memakai hasil yang sudah dihitung.",
-      d2t:"Data Anda",d2p:"Di aplikasi desktop, berkas disimpan di folder proyek pada komputer Anda dan tidak dikirim ke mana pun.",
-      b1t:"Jadwal berurutan, bukan optimum per blok",b1p:"Jadwal mengisi periode sampai kapasitas mengikuti urutan pushback; blok tidak diurutkan ulang dengan MILP. Jarak angkut dan alat tidak dimodelkan.",
-      b4t:"Satu tujuan, satu model",b4p:"Pabrik atau waste; tanpa stockpile, blending, atau beberapa jalur proses. Satu model estimasi deterministik, tanpa ketidakpastian kadar.",
-      b2t:"Batas ukuran model",b2p:"Graf berada di memori, jadi model dibatasi sekitar ratusan ribu blok. Reblock ke blok lebih besar atau potong area model untuk deposit yang lebih besar.",
-      b5t:"Desain otomatis, bukan desain rinci",b5p:"Jenjang, berm, dan ramp adalah desain awal untuk rekonsiliasi, bukan pengganti desain rinci dan kajian geoteknik.",
-      b3t:"Perlu tinjauan ahli",b3p:"Desain wajib ditinjau Competent Person sesuai standar industri sebelum dipakai.",
-      b6t:"Lisensi",b6p:"Kode AGPL-3.0-only. Font OFL-1.1 dan berkas benchmark MineLib CC BY-SA 3.0 memakai lisensinya sendiri.",
-      lnote:"Rincian lengkap:",
-      foot:"PitOpt adalah perangkat lunak sumber terbuka berlisensi AGPL-3.0, dibuat oleh Orebit. Hasil desain wajib ditinjau Competent Person sebelum dipakai di lapangan.",footVerify:"Alur GeoAtlas → GeoSuite → PitOpt",footFeedback:"Kirim masukan (30 dtk)"},
-    en: {theme:"Dark",nCompare:"Demo vs Local",nVideo:"Video",nFitur:"Features",nCara:"How to use",nTutorial:"Tutorial",nPasang:"Install",nBatas:"Data & limits",nDemo:"Demo",
-      h1:"From block model to pit design, computed exactly.",
-      lead:"PitOpt finds the optimal pit limit with maximum-closure, picks the final pit on NPV, then builds pushbacks, a production schedule and a benched design with a ramp. It runs on your computer, offline.",
-      ctaDemo:"Open the demo",ctaVideo:"Watch the how-to (75 s)",ctaInstall:"Install locally",facts:"AGPL-3.0 · offline · Windows, macOS, Linux · English & Indonesian",
-      cap1:"Results summary for the bundled synthetic porphyry dataset.",
-      n1:"blocks in the model",n2:"revenue-factor shells",n3:"pushbacks",n4:"years of mine life",n5:"verification violations",
-      nnote:"Figures come from the synthetic example project you can open in the demo; not real mine data.",
-      h2m:"Web demo vs Local install",s2m:"Explore the interface in your browser on two synthetic study-case projects, or install free on your computer to run your own data.",
-      legFull:"Works fully",legMem:"In-memory session (not saved)",legLock:"Local install only",
-      mColFeat:"Capability",mColDemo:"Web demo",mColLocal:"Local install",
-      m1f:"Explore 23 result views, charts & 3D viewer (study cases)",m1d:"Read-only full",m1l:"Your data",
-      m2f:"Detailed bench, sector & ramp design (interactive)",m2d:"In-memory",m2l:"Saved YAML",
-      m3f:"Download single files (Excel, PDF, DXF, 3D HTML)",m3d:"Prebuilt files",m3l:"Files + ZIP",
-      m4f:"Upload your own CSV block model & DXF/CSV topography",m4d:"Local only",m4l:"Full",
-      m5f:"Run optimisation solver, edit parameters & save scenarios",m5d:"Precomputed",m5l:"Full",
-      m6f:"Export new design DXF/XLSX, full ZIP, CLI & MCP",m6d:"Preview only",m6l:"Full",
-      mnote:"Canonical matrix for all 23 views and endpoints:",
-      h2v:"How to use it, in 75 seconds",s2v:"Real screen recordings of the app, one chapter per feature. Some parts are sped up; the speed is shown in the corner of the screen. English narration with captions.",
-      capv:"Quick estimate, parameters, pit by pit, pushbacks, detailed design, 3D, export. Synthetic dataset.",
-      h2f:"All features",s2f:"One local app for the strategic workflow through to a first-pass design. Everything is available in the desktop app; the web demo is read-only.",
-      f1t:"Quick estimate",f1p:"One screen: pick a sample or upload a CSV, get instant pre-validation and a RAM estimate, run, then see NPV, tonnes and a 3D preview.",
-      f2t:"Your data, as delivered",f2p:"Block model CSV from Surpac, Datamine, Vulcan, GEMS or Leapfrog exports; topography as DXF or CSV XYZ. Columns and block size are detected; sub-celled models are regularised with reblock.",
-      f3t:"Data QA",f3p:"Checks for a regular grid, topography coverage and a pit that touches the model boundary, plus a domain × resource-class table before you optimise.",
-      f4t:"Parameters with provenance",f4p:"Prices, costs, recoveries, dilution, royalty, slopes. Multi-product and by-product economics. Derived values update live; every value you did not enter is marked as an assumption. Scenarios can be duplicated and saved.",
-      f5t:"Exact ultimate pit",f5p:"Every shell is a maximum closure (SciPy Dinic max-flow), cross-checked against NetworkX preflow-push and brute force.",
-      f6t:"Pit by pit",f6p:"Nested revenue-factor shells with best-, worst- and average-case NPV. The final pit is picked on discounted NPV; you can pick another shell and rerun.",
-      f7t:"Pushbacks and schedule",f7p:"Automatic pushbacks, a period schedule within feed capacity, the plan against best and worst case, and plan views per pushback, period or depth.",
-      f8t:"Sensitivity",f8p:"Final-pit NPV against price factors from 70 to 130%, with break-even and price leverage.",
-      f9t:"Block model viewer",f9p:"Slices per bench or N–S and E–W sections, coloured by grade, class or value.",
-      f10t:"Detailed design",f10p:"Crest and geotechnical sectors by azimuth, berm criteria (Ritchie, Ryan, or from the optimised slope), a spiral or switchback ramp sized from truck width, then generate benches and the ramp.",
-      f11t:"Validation and reconciliation",f11p:"Inter-ramp and overall angles are recomputed from the designed geometry and breaches are flagged per sector. Design tonnes and value are reconciled to the optimised shell. 1:1 sections.",
-      f12t:"3D and sections",f12p:"Topography, shell, face position, pushbacks and end-of-period surfaces you can play through. Vertical exaggeration 1–10×; draw a section line on the plan.",
-      f13t:"Compare scenarios",f13p:"Results of several scenarios of one project side by side.",
-      f14t:"Export",f14p:"Excel, a PDF report that carries the active warnings, DXF surfaces and benches for mine software, an offline 3D HTML viewer, CSV/XLSX tables, a JSON session with parameter provenance, and a zip package.",
-      f15t:"AI Chat, CLI, MCP, bilingual",f15p:"Optional AI Chat (1-click free OpenRouter, BYOK, or local Ollama/LM Studio), <code>pitopt validate</code>, <code>run</code>, <code>reblock</code> and <code>ui</code> commands, plus a local MCP server. English or Indonesian interface, dark mode.",
-      h2a:"How to use it, step by step",s2a:"With your own data in the desktop app. In the web demo, steps 1–3 are skipped and the results are precomputed.",
-      a1t:"Install and open",a1p:"Start the launcher (see Install). The app opens in your browser at http://127.0.0.1:8765.",
-      a2t:"Load data",a2p:"Quick Estimation for a fast result, or Manage → New project for the full wizard. Upload a block model CSV and, if you have one, a DXF or XYZ topography.",
-      a3t:"Fill in parameters",a3p:"Check the coordinate columns and block size, then enter prices, costs, recoveries, slopes, and capacity or mine life. Anything left blank is recorded as an assumption.",
-      a4t:"Run",a4p:"Click Run optimisation. Small models finish in seconds; a few hundred thousand blocks can take minutes. Memory is checked before the run starts.",
-      a5t:"Read the warnings and summary",a5p:"Data QA and the warning box on the Summary show what to check before you use the numbers.",
-      a6t:"Settle the final pit",a6p:"On Pit by Pit, accept the recommendation or click another shell and rerun.",
-      a7t:"Review pushbacks and schedule",a7p:"Plan views per pushback and period, the period plan table, best- and worst-case NPV.",
-      a8t:"Design the benches",a8p:"Detailed Design: set sectors and the ramp, Generate, then fix what Validation flags.",
-      a9t:"Export",a9p:"Download Excel, PDF, DXF or the 3D viewer, or everything at once as a zip.",
-      cap3:"Pit by pit: one bar per shell, final pit picked on discounted NPV.",
-      cap2:"Pushbacks and the period plan for the same dataset.",
-      cap4:"Detailed design: 27 benches and a spiral ramp, slope breaches listed at the top.",
-      h2t:"Real-data tutorial: MineLib marvin (Cu-Au)",s2t:"Run PitOpt end to end on real public copper-gold mine data (53,271 blocks, CC BY-SA 3.0) through CAD, Excel, and PDF export.",
-      tutStepsTitle:"3 commands from your terminal",
-      tutStat1:"UPIT RF 1.00 parity vs MineLib reference",tutStat2:"selected RF 0.80 pit NPV (14 periods, 2 pushbacks)",tutStat3:"blocks 30×30×30 m, ~11 s via scipy_dinic",
-      ctaTut:"Read full tutorial (ID / EN)",capt:"Local results summary on MineLib marvin (53,271 blocks, UPIT $1,415,655,436). See walkthrough in docs/TUTORIAL.md.",
-      tnote:"The fetch script verifies the official SHA256 and keeps the separate CC BY-SA 3.0 licence clean:",
-      h2c:"Install on your computer",s2c:"Download the standalone desktop app (macOS .dmg or Windows Setup.exe, no Python install needed), or run from source with Python 3.10+ and Git. Your data never leaves your computer.",
-      ctaDesktop:"Download Desktop App (.dmg / .exe)",ctaInstallDoc:"Installation guide",
-      cliT:"From the command line",inote:"Without Git: download the",inote2:"Full steps and troubleshooting:",inote3:"Source code:",
-      h2b:"Data and limits",s2b:"The closure is exact; everything around it is approximate. The output is not a resource or reserve estimate.",
-      d1t:"Data in the demo",d1p:"Synthetic projects from Orebit Datasets: Gunung Kencana Au-Ag (116,056 blocks), copper porphyry (75,696 blocks), and a small tin example. Not real mine data. The web demo is read-only and uses precomputed results.",
-      d2t:"Your data",d2p:"In the desktop app, files are stored in the project folder on your computer and are not sent anywhere.",
-      b1t:"Sequenced, not optimised per block",b1p:"The schedule fills periods to capacity along the pushback sequence; blocks are not re-sequenced by MILP. Haul distances and equipment are not modelled.",
-      b4t:"One destination, one model",b4p:"Mill or waste; no stockpiles, blending or multiple process routes. One deterministic estimated model, no grade uncertainty.",
-      b2t:"Model size limit",b2p:"Graphs live in memory, so models are limited to a few hundred thousand blocks. Reblock to a larger block or clip the model for bigger deposits.",
-      b5t:"Automated design, not detailed design",b5p:"Benches, berms and the ramp are a first-pass design to reconcile against, not a replacement for detailed design and geotechnical review.",
-      b3t:"Needs expert review",b3p:"A Competent Person must review designs under the applicable industry standard before use.",
-      b6t:"Licence",b6p:"Code is AGPL-3.0-only. Fonts (OFL-1.1) and MineLib benchmark files (CC BY-SA 3.0) keep their own licences.",
-      lnote:"Full details:",
-      foot:"PitOpt is open-source software under the AGPL-3.0 licence, built by Orebit. Design results must be reviewed by a Competent Person before field use.",footVerify:"GeoAtlas → GeoSuite → PitOpt workflow",footFeedback:"Share feedback (30 s)"}
+    id: {theme:"Gelap",freePit:"Bantu jaga PitOpt tetap terbuka untuk semua.",supportPit:"♥ Dukung lewat Saweria ↗",nCompare:"Demo vs desktop →",nVideo:"Video",nFitur:"Fitur",nCara:"Cara pakai",nTutorial:"Tutorial",nPasang:"Pasang",nBatas:"Data & batas",nDemo:"Demo",
+      which:"Demo web atau aplikasi desktop?",task:"Pekerjaan",web:"Demo web",example:"Buka hasil proyek contoh",adjust:"Ubah desain jenjang dan jalan angkut",own:"Optimasi dengan data sendiri",yes:"Bisa",session:"Selama sesi",save:"Bisa disimpan",local:"Khusus desktop",
+      kicker:"PitOpt · Open source AGPL-3.0",h1a:"Dari model blok",h1b:"ke batas pit",modelCap:"Gunung Kencana · Data emas sintetis",stage:"Periode",legend:"Blok yang digali pada periode ini",tour:"Di dalam PitOpt",filmTitle:"Dari batas pit ke jadwal produksi.",filmBody:"Bandingkan nilai tiap alternatif pit. Lalu periksa berapa banyak material yang dipindahkan setiap periode.",openDemo:"Coba di demo →",kStages:"Tiga tahap PitOpt",kAi:"AI Chat · Local MCP",kInstall:"Jalankan lokal",docLink:"Panduan →",matLink:"23 fitur →",matLink2:"Demo web vs Desktop ↗",srcLink:"Kode sumber di GitHub ↗",aiQuote:"“Bandingkan tonase bijih, strip ratio, dan NPV antara RF 0,70 dan RF 0,85.”",
+      lead:"Tentukan batas pit, bandingkan alternatif pushback, lalu susun jadwal produksi. Rancang jenjang dan jalan angkut di komputer Anda.",
+      ctaDemo:"Buka demo",ctaInstall:"Pasang di komputer Anda →",ctaMcp:"Pasang MCP dan cek shell terpilih →",
+      h2ai:"Tanyakan angka shell dan desain pit Anda",s2ai:"Bawa block model langsung dari GeoSuite Resource ke PitOpt. Aktifkan AI Chat lokal atau hubungkan Claude, Cursor, dan Codex lewat Orebit MCP.",
+      h2f:"Apa yang Anda kerjakan?",
+      f5t:"Batas pit eksak",f5p:"Hitung shell maximum-closure per revenue factor (SciPy Dinic max-flow), diverifikasi terhadap benchmark MineLib marvin.",
+      f7t:"Pushback & NPV",f7p:"Bandingkan shell bertingkat, urutan pushback, jadwal kapasitas umpan, dan sensitivitas harga 70–130%.",
+      f10t:"Jenjang, ramp & ekspor",f10p:"Terapkan sektor lereng per azimut, ramp spiral/switchback, validasi IRA/OSA otomatis, lalu ekspor DXF, Excel, dan PDF.",
+      h2t:"Coba pada 53.271 blok data tambang publik",s2t:"Jalankan PitOpt dari nol pada dataset MineLib marvin (CC BY-SA 3.0) dengan konfigurasi tutorial. Cocokkan nilai UPIT $1.415.655.436 pada RF 1,00, lalu ekspor CAD dan PDF.",
+      ctaTut:"Buka tutorial lengkap →",
+      h2c:"Pasang di komputer Anda",s2c:"Unduh aplikasi desktop macOS atau Windows untuk memproses CSV & DXF Anda sendiri secara offline, atau jalankan langsung dari sumber.",
+      ctaDesktop:"Unduh Aplikasi Desktop (.dmg / .exe)",ctaInstallDoc:"Panduan instalasi →",
+      capv:"Buka AI di bilah alat untuk memilih penyedia model.",
+      s2b:"Solusi maximum-closure bersifat eksak. Jadwal dan desain awal hanya untuk evaluasi strategis. Estimasi cadangan dan desain rinci memerlukan tinjauan Competent Person.",
+      lnote:"Batasan teknis & AGPL-3.0 ↗",footFeedback:"Kirim masukan (30 dtk) →"},
+    en: {theme:"Dark",freePit:"Help keep PitOpt open to everyone.",supportPit:"♥ Support on Saweria ↗",nCompare:"Demo vs desktop →",
+      which:"Web demo or desktop app?",task:"Task",web:"Web demo",example:"Review sample results",adjust:"Change benches and haul ramps",own:"Optimise your own data",yes:"Available",session:"This session only",save:"Can be saved",local:"Desktop only",
+      kicker:"PitOpt · Open source AGPL-3.0",h1a:"From block model",h1b:"to pit limits",modelCap:"Gunung Kencana · Synthetic gold data",stage:"Period",legend:"Blocks extracted this period",tour:"Inside PitOpt",filmTitle:"From pit limits to a production schedule.",filmBody:"Compare the value of alternative pit shells, then inspect how much material moves each period.",openDemo:"Try the demo →",kStages:"Three PitOpt stages",kAi:"AI Chat · Local MCPs",kInstall:"Run locally",docLink:"Docs →",matLink:"23 features →",matLink2:"Web demo vs Desktop ↗",srcLink:"Source code on GitHub ↗",aiQuote:"“Compare ore tonnage, strip ratio and NPV between RF 0.70 and RF 0.85.”",
+      lead:"Solve exact maximum-closure pit limits, compare pushbacks, schedule production and design benches with haul ramps locally on your computer.",
+      ctaDemo:"Open demo",ctaInstall:"Install on your computer →",ctaMcp:"Connect MCP and check the selected shell →",
+      h2ai:"Ask questions about your shells and designs",s2ai:"Carry block models straight from GeoSuite Resource into PitOpt. Enable local AI Chat or connect Claude, Cursor and Codex through Orebit MCP.",
+      h2f:"What are you working on?",
+      f5t:"Exact pit limits",f5p:"Solve maximum-closure shells per revenue factor (SciPy Dinic max-flow), verified against the MineLib marvin benchmark.",
+      f7t:"Pushbacks & NPV",f7p:"Compare nested shells, pushback staging, feed-capped period schedules and 70–130% commodity price sensitivity.",
+      f10t:"Benches, ramps & export",f10p:"Apply azimuth slope sectors, spiral or switchback ramps, automated IRA/OSA checks, then export DXF, Excel and PDF.",
+      h2t:"Try it on 53,271 public copper-gold blocks",s2t:"Run PitOpt end to end on the real public MineLib marvin dataset (CC BY-SA 3.0) using the tutorial configuration. Match the $1,415,655,436 UPIT at RF 1.00, then export to CAD and PDF.",
+      ctaTut:"Read full tutorial →",
+      h2c:"Install on your computer",s2c:"Download the standalone macOS or Windows desktop app to process your own CSV & DXF offline, or run directly from source.",
+      ctaDesktop:"Download Desktop App (.dmg / .exe)",ctaInstallDoc:"Installation guide →",
+      capv:"Open AI in the toolbar and select a provider.",
+      s2b:"Maximum closure is exact. Schedules and preliminary benches are for strategic screening only. Reserve estimates and detailed designs require Competent Person review.",
+      lnote:"Technical limits & AGPL-3.0 ↗",footFeedback:"Share feedback (30 s) →"}
   };
   var root = document.documentElement;
   function readStore(k){try{return localStorage.getItem(k);}catch(e){return null;}}
@@ -463,24 +482,157 @@ pitopt ui</pre></div>
       }else{el.appendChild(document.createTextNode(part));}
     });
   }
-  function applyLang(lang){
+  function applyLang(lang, manual){
     if(!dict[lang])lang="id"; root.lang=lang;
     document.querySelectorAll("[data-i18n]").forEach(function(el){var k=el.getAttribute("data-i18n"),v=dict[lang][k];if(!v)return;if(v.indexOf("<code>")!==-1)setSafeText(el,v);else el.textContent=v;});
-    document.getElementById("lang-id").setAttribute("aria-pressed",String(lang==="id"));
-    document.getElementById("lang-en").setAttribute("aria-pressed",String(lang==="en"));
-    writeStore("pitopt-lang",lang);
+    var lb=document.getElementById("lang-toggle");
+    if(lb){lb.textContent=lang==="id"?"EN":"ID";lb.setAttribute("aria-label",lang==="id"?"Switch language to English":"Ganti bahasa ke Bahasa Indonesia");}
+    if(manual){writeStore("pitopt-lang",lang);writeStore("orebit-lang",lang);writeStore("orebit-language-choice",lang);}
   }
   function applyTheme(t){
     if(t==="dark"||t==="light")root.setAttribute("data-theme",t);
     document.getElementById("theme-toggle").setAttribute("aria-pressed",String(isDark()));
-    if(t)writeStore("pitopt-theme",t);
+    if(t){writeStore("pitopt-theme",t);writeStore("orebit-theme",t);}
   }
-  document.getElementById("lang-id").addEventListener("click",function(){applyLang("id");});
-  document.getElementById("lang-en").addEventListener("click",function(){applyLang("en");});
+  function detectLang(){
+    try{
+      var qp=new URLSearchParams(location.search).get("lang");
+      if(qp==="id"||qp==="en"){writeStore("pitopt-lang",qp);writeStore("orebit-lang",qp);writeStore("orebit-language-choice",qp);return qp;}
+    }catch(e){}
+    var saved=readStore("orebit-language-choice")||readStore("pitopt-lang")||readStore("orebit-lang");
+    if(saved==="id"||saved==="en")return saved;
+    try{
+      var ref=document.referrer?new URL(document.referrer).hostname:"";
+      var utm=new URLSearchParams(location.search).get("utm_source")||"";
+      if(/(^|\.)instagram\.com$/i.test(ref)||/Instagram/i.test(navigator.userAgent||"")||/^(instagram|ig)$/i.test(utm))return "id";
+      if(/^id(-|$)/i.test(navigator.language||""))return "id";
+      if(/(^|\.)orebit\.id$/i.test(location.hostname||"")){
+        var tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"";
+        if(/^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(tz))return "id";
+      }
+    }catch(e){}
+    return "en";
+  }
+  document.getElementById("lang-toggle").addEventListener("click",function(){applyLang(root.lang==="id"?"en":"id",true);});
   document.getElementById("theme-toggle").addEventListener("click",function(){applyTheme(isDark()?"light":"dark");});
-  applyTheme(readStore("pitopt-theme"));
-  applyLang(readStore("pitopt-lang")||((navigator.language||"id").toLowerCase().indexOf("en")===0?"en":"id"));
+  applyTheme(readStore("orebit-theme")||readStore("pitopt-theme"));
+  applyLang(detectLang(),false);
 })();
+</script>
+<script>
+// Gunung Kencana, uniform_detail scenario. Each 15 x 15 m column contains
+// its initial block count followed by extraction periods, from top to bottom.
+(async () => {
+  const model = document.querySelector('.model');
+  const canvas = model.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const response = await fetch('/static/img/kencana.json');
+  if (!ctx || !response.ok) return;
+  const columns = await response.json();
+  const range = model.querySelector('input');
+  const play = model.querySelector('button');
+  const value = model.querySelector('output');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const levels = Array.from({length: 12}, (_,p) =>
+    columns.map(([height,...cuts]) => height - cuts.filter(n => n <= p).length));
+  const surface = new Float32Array(columns.length);
+  const ground = ['#0a4b48','#0b5950','#106959','#15816a','#219574','#3aaa86','#5ac398','#87d3a3'];
+  const rock = ['#955243','#ad6042','#c97143','#de8547','#e49b55','#f5b457','#fbc878','#ffe39d'];
+  let period = reduced.matches ? 7 : 2, elapsed = 1200, last = 0, frame, visible = false, playing = !reduced.matches;
+
+  function paint(t) {
+    const prev = levels[Math.max(period - 1,0)];
+    const next = levels[period];
+    for (let i=0; i<columns.length; i++) surface[i] = prev[i] + (next[i]-prev[i])*t;
+    const unit = canvas.width / 113;
+    ctx.resetTransform();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.translate(canvas.width/2,canvas.height*.52);
+    ctx.scale(unit,unit);
+    // Axonometric projection. Draw only exposed faces, back to front.
+    function face(points,fill,stroke) {
+      ctx.beginPath();
+      for (let i=0; i<points.length; i+=2) ctx.lineTo(points[i],points[i+1]);
+      ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.lineWidth = .064;
+      ctx.strokeStyle = stroke; ctx.stroke();
+    }
+    const rise = .63;
+    const z = .83;
+    for (let y=9; y<=61; y++) {
+      for (let x=9; x<=61; x++) {
+        const i = y*70+x, height = surface[i];
+        const u = x-y, v = (x+y-70)*rise - (height-11)*z;
+        const mined = levels[0][i] > height;
+        const active = prev[i] !== next[i];
+        const left = y===61 ? 0 : surface[i+70];
+        const right = x===61 ? 0 : surface[i+1];
+        const a = (height-left)*z, b = (height-right)*z;
+        const edge = '#08252660';
+        if (a > 0) face([u-1,v,u,v+rise,u,v+rise+a,u-1,v+a],
+          y===61 ? '#123537' : mined ? '#804131' : '#124641',edge);
+        if (b > 0) face([u+1,v,u,v+rise,u,v+rise+b,u+1,v+b],
+          x===61 ? '#0e292f' : mined ? '#673226' : '#0c3836',edge);
+        const shade = Math.max(0, Math.min(7,Math.floor(mined ? height/3 : height-18)));
+        const fill = active ? '#ffdc82' : (mined ? rock : ground)[shade];
+        face([u-1,v,u,v-rise,u+1,v,u,v+rise],fill,active?'#fff2bcad':edge);
+      }
+    }
+  }
+  function display() {
+    range.value = period;
+    value.value = String(period).padStart(2,'0') + ' / 11';
+    paint(1);
+  }
+  function tick(now) {
+    const dt = Math.min(now-last,80);
+    last = now;
+    elapsed += dt;
+    if (elapsed >= (period === 11 ? 3000 : 1550)) {
+      elapsed = 0;
+      period = (period+1)%12;
+      display();
+    }
+    if (elapsed < 900 && period > 0) {
+      const u = Math.min(1,elapsed/800);
+      paint(u*u*(3-2*u));
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  function run(on) {
+    playing = on;
+    play.setAttribute('aria-pressed',String(on));
+    cancelAnimationFrame(frame);
+    if (on && visible) frame = requestAnimationFrame(tick);
+  }
+  play.addEventListener('click',()=>run(!playing));
+  range.addEventListener('input',()=>{
+    run(false);
+    period = Number(range.value);
+    elapsed = 1000;
+    display();
+  });
+  reduced.addEventListener('change',()=>run(!reduced.matches));
+  new IntersectionObserver(([entry])=>{visible = entry.isIntersecting; run(playing);}).observe(model);
+  model.classList.add('ready');
+  new ResizeObserver(()=>{
+    canvas.width = Math.round(canvas.clientWidth*Math.min(2,devicePixelRatio));
+    canvas.height = Math.round(canvas.clientHeight*Math.min(2,devicePixelRatio));
+    display();
+  }).observe(canvas);
+})().catch(() => document.querySelector('.model').classList.remove('ready'));
+
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !navigator.connection?.saveData) {
+  const films = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const film = entry.target;
+      if (!entry.isIntersecting) film.pause();
+      else if (!film.played.length) film.play().catch(()=>{});
+    }
+  },{threshold:.35});
+  document.querySelectorAll('video').forEach(video => films.observe(video));
+}
 </script>
 </body>
 </html>

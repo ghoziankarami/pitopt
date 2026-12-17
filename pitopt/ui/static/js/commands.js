@@ -134,7 +134,14 @@ function loadPlotly() {
 }
 
 async function svgToPngDataUrl(svgEl, width, height) {
-  const xml = new XMLSerializer().serializeToString(svgEl);
+  // Detached SVG images lose the page theme. A black selection band can look like a full-height bar.
+  const copy = svgEl.cloneNode(true);
+  const nodes = copy.querySelectorAll("*");
+  svgEl.querySelectorAll("*").forEach((el, i) => {
+    const style = getComputedStyle(el);
+    for (const key of ["fill", "stroke", "fontFamily"]) nodes[i].style[key] = style[key];
+  });
+  const xml = new XMLSerializer().serializeToString(copy);
   const svg64 = btoa(unescape(encodeURIComponent(xml)));
   const img = new Image();
   const rect = svgEl.getBoundingClientRect();
@@ -182,14 +189,14 @@ function renderFallbackCanvasChart(args, width, height) {
 
   if (args.type === "bar") {
     const bw = Math.max(6, (pw / Math.max(1, n)) * 0.65);
-    ctx.fillStyle = "#8a6a3b";
+    ctx.fillStyle = "#08665a";
     ys.forEach((v, i) => {
       const cx = padL + ((i + 0.5) / n) * pw;
       const y0 = yPos(0), y1 = yPos(v);
       ctx.fillRect(cx - bw / 2, Math.min(y0, y1), bw, Math.max(2, Math.abs(y1 - y0)));
     });
   } else {
-    ctx.strokeStyle = "#8a6a3b";
+    ctx.strokeStyle = "#08665a";
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ys.forEach((v, i) => {
@@ -731,6 +738,30 @@ const COMMANDS = {
     },
   },
 
+  "report.sharePdf": {
+    kind: "act",
+    title: "Ask for permission in PitOpt, then return the active run PDF to the requesting chat",
+    params: {},
+    async run() {
+      if (S.demoMode) return fail("Open PitOpt Desktop to share a report through MCP.");
+      const file = S.results?.outputs?.find(f => f.name.endsWith("_report.pdf"));
+      if (!S.project || !S.scenario || !file) return fail("Run the active PitOpt scenario to generate its PDF first.");
+      const query = qs({ project: S.project, scenario: S.scenario, file: file.name });
+      if (!window.confirm("Kirim PDF hasil PitOpt ke chat MCP yang meminta?")) return fail("PDF sharing was cancelled.");
+      const response = await fetch(`/api/download?${query}`);
+      if (!response.ok) return fail("PitOpt could not read the current run PDF. Check the result and try again.");
+      const blob = await response.blob();
+      if (blob.size > 4.5 * 1024 * 1024) return fail("This PDF is too large for MCP. Download it from Export.");
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      return { ...ok({ filename: file.name }), _mcp_attachment: { mime: "application/pdf", name: file.name, data } };
+    },
+  },
+
   "plot.capture": {
     kind: "read",
     title: "Capture a live PitOpt chart, plan view, section, or 3D view as a PNG image directly in AI Chat",
@@ -780,12 +811,18 @@ const COMMANDS = {
         return fail('Arguments "x" and "y" must be non-empty arrays of equal length.');
       }
       if (args.x.length > 500) return fail('Maximum 500 data points allowed for plot.custom.');
-      const width = 820, height = 440;
+      if (typeof args.title !== "string" || !args.title.trim()) return fail("Missing chart title.");
+      if (!["line", "bar", "scatter"].includes(args.type)) return fail("Unknown chart type.");
+      if (!args.y.every(Number.isFinite)) return fail("All y values must be finite numbers.");
+      if (args.y2 != null && (!Array.isArray(args.y2) || args.y2.length !== args.x.length || !args.y2.every(Number.isFinite))) {
+        return fail("y2 must match x length and contain finite numbers.");
+      }
+      const width = 820, height = 460;
       let dataUrl = null;
       try {
         const Plotly = await loadPlotly();
         const host = document.createElement("div");
-        host.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:820px;height:440px;";
+        host.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:820px;height:460px;";
         document.body.appendChild(host);
         try {
           const trace1 = {
@@ -794,7 +831,7 @@ const COMMANDS = {
             name: args.yLabel || "Series 1",
             type: args.type === "bar" ? "bar" : "scatter",
             mode: args.type === "scatter" ? "markers" : "lines+markers",
-            marker: { color: "#8a6a3b" },
+            marker: { color: "#08665a" },
           };
           const traces = [trace1];
           const layout = {
@@ -813,7 +850,7 @@ const COMMANDS = {
               type: "scatter",
               mode: "lines+markers",
               yaxis: "y2",
-              marker: { color: "#2b6cb0" },
+              marker: { color: "#985322" },
             });
             layout.yaxis2 = { title: args.y2Label || "", overlaying: "y", side: "right" };
           }
@@ -824,6 +861,7 @@ const COMMANDS = {
           host.remove();
         }
       } catch {
+        if (args.y2 != null) return fail("Dual-axis chart requires Plotly. Reload PitOpt and retry.");
         dataUrl = renderFallbackCanvasChart(args, width, height);
       }
       const imageKey = storeCapturedPlot(dataUrl);
@@ -969,7 +1007,13 @@ async function mcpPollLoop() {
           body: JSON.stringify({ id: job.id, ok: true, result: cmds }),
         });
       } else if (job.type === "call") {
-        const res = await run(job.name, job.arguments || {});
+        let res = await run(job.name, job.arguments || {});
+        const plot = window.__pitoptChatCapturedPlots?.[res.data?.imageKey];
+        if (plot?.startsWith("data:image/png;base64,") && plot.length <= 6 * 1024 * 1024) {
+          res._mcp_attachment = { mime: "image/png", data: plot.split(",", 2)[1] };
+        } else if (res.data?.imageKey) {
+          res = fail("PNG exceeds the MCP transfer limit. Use the plot in PitOpt.");
+        }
         await fetch("/api/mcp/reply", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-PitOpt": "1" },

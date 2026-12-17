@@ -12,6 +12,7 @@ Matches the security posture and protocol contract of `orebit-ops` (`MCPControll
 """
 from __future__ import annotations
 
+import base64
 import collections
 import hmac
 import json
@@ -245,6 +246,7 @@ def _make_mcp_handler(controller: MCPController):
                         "result": {
                             "protocolVersion": MCP_PROTOCOL_VERSION,
                             "capabilities": {"tools": {"listChanged": False}},
+                            "instructions": "Use plot_capture for the active chart or plot_custom for supplied series. Show returned PNG images inline when supported. To share a report, call report_sharePdf if listed and wait for in-app confirmation. Preserve the PDF attachment.",
                             "serverInfo": {"name": MCP_SERVER_NAME, "version": version},
                         },
                     },
@@ -289,13 +291,29 @@ def _make_mcp_handler(controller: MCPController):
                         {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": err or "Command bridge failed"}},
                     )
                     return
+                attachment = cmd_result.pop("_mcp_attachment", None)
+                content = [{"type": "text", "text": json.dumps(cmd_result, ensure_ascii=False)}]
+                if cmd_result.get("ok") and isinstance(attachment, dict):
+                    data, mime, name = (attachment.get(k) for k in ("data", "mime", "name"))
+                    if mime in ("image/png", "application/pdf") and isinstance(data, str) and len(data) <= 6 * 1024 * 1024:
+                        try:
+                            raw = base64.b64decode(data, validate=True)
+                        except ValueError:
+                            raw = b""
+                        if mime == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                            content.insert(0, {"type": "image", "mimeType": mime, "data": data})
+                        elif mime == "application/pdf" and raw.startswith(b"%PDF-") and isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,120}\.pdf", name):
+                            content.append({"type": "resource", "resource": {"uri": "orebit://report/" + name, "mimeType": mime, "blob": data}})
+                    if len(content) == 1:
+                        cmd_result = {"ok": False, "reason": "Attachment is invalid or exceeds the MCP transfer limit. Save it from the app."}
+                        content = [{"type": "text", "text": cmd_result["reason"]}]
                 self._send_json(
                     200,
                     {
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {
-                            "content": [{"type": "text", "text": json.dumps(cmd_result, ensure_ascii=False)}],
+                            "content": content,
                             "structuredContent": cmd_result,
                             "isError": not bool(cmd_result.get("ok")),
                         },

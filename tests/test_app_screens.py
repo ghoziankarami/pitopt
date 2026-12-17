@@ -517,6 +517,7 @@ def test_wcag_accessibility_aria_focus_and_contrast(browser, site):
 
         # 4. Keyboard :focus-visible outline and modal Escape handling
         pg.evaluate("location.hash = '#/ringkasan'")
+        pg.wait_for_selector('nav.side a[data-go="ringkasan"][aria-current="page"]')
         pg.wait_for_selector("main h1")
         pg.focus("button[data-act='theme']")
         # Trigger keyboard Tab so :focus-visible matches
@@ -585,20 +586,27 @@ def test_landing_page_responsive_bilingual_contrast_and_demo_entry(browser, tmp_
     )
     try:
         pg.goto(url + "/")
-        pg.wait_for_selector("#demo-vs-lokal table.cmp")
+        pg.wait_for_selector("#demo-vs-lokal")
         pg.wait_for_selector("#tutorial")
 
         for lang, expected_h2, expected_tut in (
-            ("id", "Demo web vs Instal lokal", "Tutorial data nyata: MineLib marvin (Cu-Au)"),
-            ("en", "Web demo vs Local install", "Real-data tutorial: MineLib marvin (Cu-Au)"),
+            ("id", "Demo web atau aplikasi desktop?", "Coba pada 53.271 blok data tambang publik"),
+            ("en", "Web demo or desktop app?", "Try it on 53,271 public copper-gold blocks"),
         ):
-            pg.click(f"#lang-{lang}")
-            pg.wait_for_timeout(150)
+            cur = pg.evaluate("document.documentElement.lang")
+            if cur != lang:
+                if width <= 1080:
+                    pg.click("label.ob-burger")
+                    pg.wait_for_timeout(100)
+                pg.click("#lang-toggle")
+                if width <= 1080:
+                    pg.click("label.ob-burger")
+                pg.wait_for_timeout(150)
             assert pg.inner_text("#demo-vs-lokal h2").strip() == expected_h2
             assert pg.inner_text("#tutorial h2").strip() == expected_tut
             metrics = pg.evaluate("""() => {
                 const doc = document.documentElement;
-                const nav = document.querySelector('header.top nav.links');
+                const nav = document.querySelector('header .ob-nav');
                 const tbl = document.querySelector('#demo-vs-lokal table.cmp');
                 return {
                     scrollWidth: doc.scrollWidth,
@@ -657,7 +665,7 @@ def test_landing_page_responsive_bilingual_contrast_and_demo_entry(browser, tmp_
                 }""")
                 assert not fails, f"Landing {theme} contrast failures: {fails}"
 
-            pg.click('#demo-vs-lokal a.btn.primary[href="/demo"]')
+            pg.click('header a.ob-cta[href="/demo"]')
             pg.wait_for_selector("nav.side")
             pg.wait_for_timeout(400)
             assert not forbidden, f"Unexpected 403 entering /demo from landing: {forbidden}"

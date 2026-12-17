@@ -173,6 +173,20 @@ def test_public_root_serves_landing_and_demo_serves_workspace(demo):
     assert tut_img.status == 200 and len(tut_img_bytes) > 10_000
 
 
+def test_landing_kencana_animation_schedule():
+    static = Path(__file__).resolve().parents[1] / "pitopt/ui/static"
+    columns = json.loads((static / "img/kencana.json").read_text(encoding="utf-8"))
+    assert len(columns) == 70 * 70
+    for height, *periods in columns:
+        assert len(periods) <= height <= 28
+        assert periods == sorted(periods)
+    cuts = [p for _, *periods in columns for p in periods]
+    assert set(cuts) == set(range(1, 12))
+    assert [cuts.count(p) for p in range(1, 12)] == [
+        1233, 1174, 882, 1057, 711, 740, 511, 535, 424, 370, 6
+    ]
+
+
 def test_landing_includes_demo_vs_local_matrix_tutorial_and_complete_i18n():
     import re
     landing = (Path(__file__).resolve().parents[1] / "pitopt/ui/static/landing.html").read_text(encoding="utf-8")

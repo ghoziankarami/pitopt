@@ -6,6 +6,12 @@ Notable changes to PitOpt. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-18
+
+- Return PNG charts and explicitly confirmed PDF reports through desktop MCP.
+- Preserve the selected shell highlight and bar colours in exported charts.
+- Use the Field Teal icon and require notarization before publishing macOS binaries.
+
 ## [1.1.0] - 2026-12-05
 
 ### Changed
