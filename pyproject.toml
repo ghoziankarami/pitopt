@@ -34,6 +34,7 @@ dev = ["pytest>=8", "pypdfium2>=4", "ruff>=0.5", "build"]
 
 [project.scripts]
 pitopt = "pitopt.cli:main"
+pitopt-mcp = "pitopt.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["pitopt*"]
