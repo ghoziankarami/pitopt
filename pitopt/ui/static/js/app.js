@@ -114,7 +114,7 @@ function shell() {
     : S.projects.map(projOpt).join("");
   return `
 <header class="top">
-  <div class="brand"><a class="brand-link" href="/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 5H20L16.5 10H13L10.5 15H7L5.5 19H2Z" fill="#C9A97A" stroke="#8A6A3B" stroke-width="1.2" stroke-linejoin="round"/></svg>PitOpt</a><span class="tag num">v${esc(S.appVersion)}</span></div>
+  <div class="brand"><a class="brand-link" href="/"><img src="/static/img/pitopt.svg" width="24" height="24" alt="">PitOpt</a><span class="tag num">v${esc(S.appVersion)}</span></div>
   <div class="vsep"></div>
   <div class="field"><label for="proyek">Proyek</label><select id="proyek" data-on="project">${projOptions}</select></div>
   <div class="field"><label for="skenario">Skenario</label><select id="skenario" data-on="scenario">${(project?.scenarios || []).map((s) => `<option value="${esc(s.id)}" ${s.id === S.scenario ? "selected" : ""}>${esc(s.label)}${s.has_results ? "" : " · belum dijalankan"}</option>`).join("")}</select></div>

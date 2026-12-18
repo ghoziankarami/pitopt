@@ -548,7 +548,7 @@
   display: block;
   width: 100%;
   height: auto;
-  background: #ffffff;
+  background: var(--panel);
 }
 
 .pitopt-chat-plot-foot {

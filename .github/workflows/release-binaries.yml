@@ -1,5 +1,5 @@
 name: release-binaries
-# Builds unsigned desktop apps. Manual run = artifacts only; a v* tag also attaches them to a DRAFT release.
+# Manual runs produce test artifacts. A v* tag notarizes macOS builds before attaching all builds to a draft release.
 on:
   workflow_dispatch:
   push:
@@ -28,12 +28,68 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python -m pip install ".[desktop]" "pyinstaller>=6.10,<7"
+      - name: Set up Developer ID signing and notarization
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE:?Set the base64 Developer ID Application .p12 secret}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Set the Developer ID .p12 password secret}"
+          : "${APPLE_ID:?Set the Apple account secret}"
+          : "${APPLE_TEAM_ID:?Set the Apple team ID secret}"
+          : "${APPLE_APP_PASSWORD:?Set the app-specific password secret}"
+          keychain="$RUNNER_TEMP/orebit-signing.keychain-db"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          certificate="$(mktemp "$RUNNER_TEMP/orebit-signing.XXXXXX")"
+          trap 'rm -f "$certificate"' EXIT
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+          security import "$certificate" -f pkcs12 -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/ && !found {print $2; found=1}')"
+          : "${identity:?No valid Developer ID Application identity}"
+          xcrun notarytool store-credentials orebit-release --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          {
+            echo "MACOS_SIGN_IDENTITY=$identity"
+            echo "MACOS_NOTARY_PROFILE=orebit-release"
+            echo "MACOS_NOTARY_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+
       - run: python scripts/build_app.py --label ${{ matrix.label }}
       - name: Smoke test the frozen app (seeded results, all bundled datasets, uploaded dataset)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then BIN=.tmp-build/dist/PitOpt.app/Contents/MacOS/PitOpt; else BIN=.tmp-build/dist/PitOpt/PitOpt.exe; fi
           python scripts/smoke_app.py --bin "$BIN"
+      - name: Notarize and verify the macOS packages
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=.tmp-build/dist/PitOpt.app
+          dmg="dist/PitOpt-${{ matrix.label }}.dmg"
+          zip="dist/PitOpt-${{ matrix.label }}.zip"
+          codesign --sign "$MACOS_SIGN_IDENTITY" --timestamp "$dmg"
+          xcrun notarytool submit "$dmg" --wait --keychain-profile "$MACOS_NOTARY_PROFILE" --keychain "$MACOS_NOTARY_KEYCHAIN"
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature "$dmg"
+          # The DMG submission also generates a ticket for the app inside it.
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute "$app"
+          rm "$zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PitOpt-${{ matrix.label }}
@@ -54,12 +110,12 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Upload or create release with unsigned binaries
+      - name: Upload or create release with desktop binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes "Unsigned desktop builds (macOS arm64/x64 .dmg + .zip, Windows x64 Setup.exe + .zip). macOS: drag PitOpt to Applications, then right-click -> Open. Windows: More info -> Run anyway."
+            gh release create "$GITHUB_REF_NAME" assets/*.dmg assets/*.exe assets/*.zip --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes "Notarized macOS arm64/x64 .dmg and .zip, plus unsigned Windows x64 Setup.exe and .zip."
           fi

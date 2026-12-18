@@ -39,7 +39,15 @@ def test_default_language_is_consistent_across_html_and_i18n():
     html = (STATIC / "index.html").read_text()
     i18n_js = (STATIC / "js/i18n.js").read_text()
     assert '<html lang="en">' in html
-    assert 'localStorage.getItem("pitopt-lang") || "en"' in i18n_js
+    # Check the full preference chain on both sides of the landing → demo link.
+    landing = (STATIC / "landing.html").read_text()
+    keys = ("orebit-language-choice", "pitopt-lang", "orebit-lang")
+    assert " || ".join(f'localStorage.getItem("{key}")' for key in keys) in i18n_js
+    assert "||".join(f'readStore("{key}")' for key in keys) in landing
+    assert 'if (saved === "en" || saved === "id") return saved;' in i18n_js
+    assert 'if(saved==="id"||saved==="en")return saved;' in landing
+    assert i18n_js.split("function detectInitialLang() {")[1].split("export let lang")[0].strip().endswith('return "en";\n}')
+    assert landing.split("function detectLang(){")[1].split('document.getElementById("lang-toggle")')[0].strip().endswith('return "en";\n  }')
     assert 'if (lang !== "en" && lang !== "id") lang = "en"' in i18n_js
     assert "decodeEnt" in i18n_js and "encodeEnt" in i18n_js
 

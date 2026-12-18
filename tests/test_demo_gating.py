@@ -305,3 +305,14 @@ def test_local_mode_keeps_all_controls_enabled_and_shows_zero_lock_badges(browse
         assert not problems, problems
     finally:
         pg.close()
+
+
+def test_head_requests_return_200_with_empty_body(demo_server):
+    import urllib.request
+
+    for path in ("/", "/api/meta"):
+        req = urllib.request.Request(demo_server + path, method="HEAD")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            assert resp.status == 200
+            assert int(resp.headers.get("Content-Length", "0")) > 0
+            assert resp.read() == b""

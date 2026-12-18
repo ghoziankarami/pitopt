@@ -4,6 +4,9 @@
 
 **Complete walkthrough (`ID / EN`)** for running PitOpt locally from scratch through CAD/Excel/PDF export on the public **MineLib `marvin`** dataset (copper-gold *Cu-Au* deposit, 53,271 blocks, **CC BY-SA 3.0 Unported** license).
 
+**Hanya ingin melihat hasil? / Just want to look?** Buka [demo publik](https://pitopt.orebit.id/demo), tanpa instalasi / open the public demo, nothing to install.
+**Ingin memakainya lewat asisten AI? / Prefer your AI app?** Ikuti [tutorial MCP / MCP tutorial](https://orebit.id/mcp.html).
+
 > **Mengapa tutorial ini memakai unduhan skrip (bukan berkas mentah di Git)?**
 > **Why does this tutorial use a fetch script instead of committing raw data?**
 > Data mentah MineLib dilisensikan terpisah di bawah **CC BY-SA 3.0 Unported**. Agar repositori kode tetap ringkas dan atribusi lisensi tetap bersih, berkas mentah `marvin.blocks` diunduh langsung dari sumber resmi, diverifikasi dengan `SHA256`, lalu dikonversi ke CSV PitOpt secara lokal oleh [`scripts/fetch_tutorial_data.py`](../scripts/fetch_tutorial_data.py).

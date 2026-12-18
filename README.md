@@ -37,7 +37,8 @@ data stays on it.
 - **Desktop app, AI chat, CLI, and MCP.** Native desktop installers (macOS `.dmg`
   and Windows `Setup.exe`, no Python required), a local browser app in English or
   Indonesian with optional AI Chat (1-click OpenRouter Free, BYOK, or local
-  Ollama/LM Studio), a `pitopt` CLI, and an optional local MCP server.
+  Ollama/LM Studio), a `pitopt` CLI, and an optional local MCP server
+  ([step-by-step MCP tutorial](https://orebit.id/mcp.html)).
 
 <details>
 <summary>More screenshots</summary>
@@ -52,7 +53,7 @@ data stays on it.
 
 Download the latest standalone build from [GitHub Releases](https://github.com/ghoziankarami/pitopt/releases):
 
-- **macOS (Apple Silicon / Intel):** open `PitOpt-macos-*.dmg`, drag **PitOpt** to Applications, then right-click -> **Open** on first launch.
+- **macOS (Apple Silicon / Intel):** open `PitOpt-macos-*.dmg`, drag **PitOpt** to Applications, then open it from there.
 - **Windows (x64):** run `PitOpt-Setup-windows-x64.exe` (installs per-user without Admin privileges; click **More info -> Run anyway** if SmartScreen prompts).
 
 The desktop app opens in a native window (`pywebview`), bundles verified sample datasets (`openpit_gold` Au-Ag and `openpit_nickel` Ni-Co from [orebit-datasets](https://github.com/ghoziankarami/orebit-datasets)), and stores your own projects in `~/PitOpt/projects/`.

@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — Orebit PitOpt</title>
+<meta name="description" content="Documentation for Orebit PitOpt: open-source open-pit optimisation, pushbacks, schedule, benched pit design, MineLib marvin tutorial, CLI, and local MCP.">
+<link rel="canonical" href="https://pitopt.orebit.id/docs/">
+<link rel="icon" href="/static/img/pitopt.svg" type="image/svg+xml">
+<meta name="theme-color" content="#f9faf6">
+<!-- ob:chrome-css -->
+<style>
+/* Orebit shared chrome: brand lockup, header, footer.
+   Source of truth: sites/_shared/chrome/. sync.py inlines this file into every page;
+   never edit an inlined copy. Palette & typography match orebit.id + Orebit Explain. */
+.ob-header,.ob-footer{--ob-bg:var(--color-bg,var(--bg,#f9faf6));--ob-ink:var(--color-text,var(--text,var(--ink,#102f37)));--ob-line:var(--color-divider,var(--line,#d2dfda));--ob-accent:var(--color-accent-ink,var(--accent-ink,var(--accent,var(--color-accent,#076459))));--ob-cta-bg:#12675e;--ob-muted:color-mix(in srgb,var(--ob-ink) 64%,transparent);font-family:Barlow,var(--font-body,system-ui),-apple-system,sans-serif;color:var(--ob-ink);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+html[data-theme="dark"] .ob-header,[data-theme="dark"] .ob-header{--ob-cta-bg:#157a6e}
+.ob-wrap{width:min(1180px,100% - 40px);margin-inline:auto}
+.ob-brand{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--ob-ink)!important;line-height:1;white-space:nowrap;flex:none}
+.ob-brand img{width:28px;height:28px;object-fit:contain;flex:none;display:block;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.ob-wordmark{font:700 20px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:-.02em;text-transform:none;color:var(--ob-ink)}
+.ob-product{font:600 14.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:0;text-transform:none;color:var(--ob-accent);padding-left:9px;border-left:1px solid var(--ob-line)}
+.ob-top{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--ob-bg) 94%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--ob-line);box-shadow:0 1px 0 color-mix(in srgb,var(--ob-ink) 4%,transparent),0 6px 20px -14px rgba(11,34,41,.16)}
+.ob-bar{position:relative;max-width:1240px;margin-inline:auto;height:64px;padding:0 clamp(14px,3vw,24px);display:flex;align-items:center;flex-wrap:nowrap;gap:clamp(10px,1.8vw,20px)}
+.ob-top a,.ob-top button,.ob-top label{min-width:0;min-height:0;box-sizing:border-box}
+.ob-toggle{position:absolute;opacity:0;pointer-events:none;width:0;height:0;margin:0}
+.ob-burger{display:none}
+.ob-drawer{display:contents}
+.ob-nav{display:flex;align-self:stretch;align-items:center;gap:clamp(12px,1.8vw,22px);margin-left:clamp(4px,1.5vw,18px);margin-right:auto}
+.ob-nav a{flex:none;display:inline-flex;align-items:center;min-height:40px;text-decoration:none;font:600 15px/1 Barlow,system-ui,-apple-system,sans-serif;white-space:nowrap;color:var(--ob-ink);border-bottom:2px solid transparent;transition:color .15s,background-color .15s,border-color .15s}
+.ob-nav a:hover,.ob-nav a[aria-current]{color:var(--ob-accent);border-bottom-color:currentColor}
+.ob-controls{display:flex;align-items:center;gap:6px;flex:none}
+.ob-controls:empty{display:none}
+.ob-controls button,.ob-controls>a{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;padding:0 10px;background:color-mix(in srgb,var(--ob-ink) 4%,transparent);border:1px solid var(--ob-line);border-radius:8px;color:var(--ob-ink);font:700 12.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:.02em;text-decoration:none;cursor:pointer;transition:border-color .15s,color .15s,background-color .15s}
+.ob-controls button:hover,.ob-controls>a:hover{border-color:var(--ob-accent);color:var(--ob-accent);background:color-mix(in srgb,var(--ob-accent) 10%,transparent)}
+.ob-cta{display:inline-flex;align-items:center;justify-content:center;flex:none;height:38px;padding:0 16px;border-radius:8px;background:var(--ob-cta-bg);color:#fff!important;font:700 14.5px/1 Barlow,system-ui,-apple-system,sans-serif;letter-spacing:.005em;text-decoration:none;white-space:nowrap;box-shadow:0 1px 2px rgba(11,34,41,.16);transition:filter .15s}
+.ob-cta:hover{filter:brightness(1.09)}
+.ob-top a:hover{text-decoration:none}
+.ob-top a:focus-visible,.ob-top button:focus-visible{outline:3px solid var(--ob-accent);outline-offset:2px}
+@media(max-width:1080px){
+  .ob-bar{height:56px;padding:0 14px;gap:8px}
+  .ob-bar>.ob-brand{margin-right:auto}
+  .ob-brand{gap:7px}
+  .ob-brand img{width:25px;height:25px}
+  .ob-wordmark{font-size:18.5px}
+  .ob-product{font-size:13.5px;padding-left:7px}
+  .ob-cta{height:34px;padding:0 12px;font-size:13px}
+  .ob-burger{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border-radius:8px;border:1px solid var(--ob-line);background:color-mix(in srgb,var(--ob-ink) 4%,transparent);color:var(--ob-ink);cursor:pointer;user-select:none;transition:border-color .15s,color .15s,background-color .15s}
+  .ob-burger:hover{border-color:var(--ob-accent);color:var(--ob-accent)}
+  .ob-burger .ob-ico-close{display:none}
+  .ob-toggle:checked~.ob-burger{border-color:var(--ob-accent);color:var(--ob-accent);background:color-mix(in srgb,var(--ob-accent) 12%,transparent)}
+  .ob-toggle:checked~.ob-burger .ob-ico-open{display:none}
+  .ob-toggle:checked~.ob-burger .ob-ico-close{display:block}
+  .ob-toggle:focus-visible~.ob-burger{outline:3px solid var(--ob-accent);outline-offset:2px}
+  .ob-drawer{display:none;position:absolute;top:100%;left:0;right:0;z-index:59;background:var(--ob-bg);border-bottom:1px solid var(--ob-line);box-shadow:0 16px 36px -12px rgba(11,34,41,.25);padding:12px 14px 16px;flex-direction:column;gap:12px}
+  .ob-toggle:checked~.ob-drawer{display:flex}
+  .ob-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0;align-self:auto}
+  .ob-nav a{min-height:42px;padding:0 12px;font-size:15px;font-weight:600;border-radius:8px;border:1px solid color-mix(in srgb,var(--ob-line) 75%,transparent);background:color-mix(in srgb,var(--ob-ink) 3%,transparent)}
+  .ob-nav a:last-child:nth-child(odd){grid-column:1/-1}
+  .ob-nav a:hover,.ob-nav a[aria-current]{background:color-mix(in srgb,var(--ob-accent) 13%,transparent);border-color:color-mix(in srgb,var(--ob-accent) 36%,transparent);color:var(--ob-accent);font-weight:700}
+  .ob-controls{padding-top:10px;border-top:1px solid var(--ob-line);justify-content:flex-start;flex-wrap:wrap;gap:8px}
+  .ob-controls button,.ob-controls>a{height:38px;min-width:42px;padding:0 12px;font-size:13px}
+}
+@media(max-width:360px){
+  .ob-bar{padding:0 10px;gap:6px}
+  .ob-brand{gap:6px}
+  .ob-brand img{width:23px;height:23px}
+  .ob-wordmark{font-size:17.5px}
+  .ob-product{display:none}
+  .ob-cta{height:32px;padding:0 10px;font-size:12.5px}
+  .ob-burger{width:34px;height:34px}
+}
+[data-ob-l]{display:none}
+html:not([lang|=id]) [data-ob-l=en],html[lang|=id] [data-ob-l=id]{display:inline}
+.ob-footer{border-top:1px solid var(--ob-line);padding:56px 0 28px;font-size:14px;background:var(--ob-bg)}
+.ob-footer a{color:inherit;text-decoration:none}
+.ob-footer a:hover{color:var(--ob-accent)}
+.ob-footer-grid{display:grid;grid-template-columns:1.5fr repeat(3,1fr);gap:40px}
+.ob-footer-brand p{margin:14px 0 0;color:var(--ob-muted);max-width:300px;line-height:1.6}
+.ob-support{display:inline-flex;align-items:center;gap:8px;margin-top:20px;padding:10px 16px;border-radius:8px;border:1px solid var(--ob-accent);color:var(--ob-accent)!important;font-weight:700;transition:background-color .15s,color .15s}
+.ob-support:hover{background:var(--ob-accent);color:var(--ob-bg)!important}
+.ob-footer-brand .ob-note{margin-top:8px;font-size:12px}
+.ob-col p{margin:0 0 12px;font:700 11.5px/1.4 Barlow,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ob-muted)}
+.ob-col a{display:block;padding:5px 0}
+.ob-footer-bottom{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-top:44px;padding-top:20px;border-top:1px solid var(--ob-line);color:var(--ob-muted);font-size:12px}
+.ob-social{display:flex;gap:8px}
+.ob-social a{display:inline-flex;width:40px;height:40px;align-items:center;justify-content:center;border:1px solid var(--ob-line);border-radius:8px}
+.ob-social a:hover{border-color:var(--ob-accent);color:var(--ob-accent)}
+.ob-social svg{width:17px;height:17px}
+.ob-footer a:focus-visible{outline:3px solid var(--ob-accent);outline-offset:3px}
+@media(max-width:820px){.ob-footer-grid{grid-template-columns:1fr 1fr}.ob-footer-brand{grid-column:1/-1}}
+/* One type scale matching orebit.id landing (home.css): add class="ob-type" to <body>. */
+body.ob-type{font-family:Barlow,system-ui,sans-serif;font-size:16px;line-height:1.6}
+body.ob-type :is(h1,h2,h3){font-family:Barlow,system-ui,sans-serif;font-weight:700;line-height:1.08;letter-spacing:-.035em;text-transform:none}
+body.ob-type :is(h1,h2){text-transform:none;text-wrap:balance}
+body.ob-type h1{font-size:clamp(38px,4.25vw,60px);line-height:1.03;letter-spacing:-.048em}
+body.ob-type h2{font-size:clamp(30px,3.2vw,44px)}
+body.ob-type h3{font-size:clamp(23px,2.1vw,29px);line-height:1.12;letter-spacing:-.03em;text-transform:none}
+body.ob-type .ob-lead{font-size:clamp(17px,1.55vw,21px);line-height:1.5}
+@media(max-width:740px){body.ob-type h1{font-size:clamp(30px,9vw,50px)}}
+</style>
+<!-- /ob:chrome-css -->
+<style>
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Medium.ttf") format("truetype");font-weight:500 600;font-display:swap}
+@font-face{font-family:"Barlow";src:url("/static/fonts/Barlow-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:"Barlow Condensed";src:url("/static/fonts/BarlowCondensed-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+@font-face{font-family:"IBM Plex Mono";src:url("/static/fonts/IBMPlexMono-400.woff2") format("woff2");font-weight:400;font-display:swap}
+:root{--bg:#f9faf6;--surface:#ffffff;--ink:#102f37;--muted:#425e60;--line:#d2dfda;--accent:#08665a;--code:#edf4ef}
+:root[data-theme="dark"]{--bg:#0b2229;--surface:#123039;--ink:#f1f8f4;--muted:#b6cec9;--line:#2d5051;--accent:#8ae3c3;--code:#122f36}
+*{box-sizing:border-box}html,body{margin:0}html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font-family:Barlow,system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.65}
+a{color:var(--accent)}
+.doc-wrap{width:min(1080px,100% - 32px);margin:0 auto;padding:32px 0 72px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:36px;align-items:start}
+.doc-toc{position:sticky;top:84px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:14px 16px;font-size:14px}
+.doc-toc p{margin:0 0 8px;font:700 11px/1.3 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.doc-toc a{display:block;padding:5px 0;text-decoration:none;color:var(--ink)}
+.doc-toc a:hover{color:var(--accent)}
+.doc-main{min-width:0}
+.eyebrow{margin:0 0 8px;font:700 12px/1.3 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+h1{margin:0 0 12px;font-family:Barlow,system-ui,sans-serif;font-weight:700;font-size:clamp(32px,4.2vw,46px);line-height:1.06;letter-spacing:-.035em}
+.lede{margin:0 0 28px;font-size:17px;color:var(--muted);max-width:68ch}
+.doc-sec{padding-top:28px;margin-top:28px;border-top:1px solid var(--line);scroll-margin-top:80px}
+.doc-sec h2{margin:0 0 12px;font-family:Barlow,system-ui,sans-serif;font-weight:700;font-size:clamp(24px,2.6vw,30px);line-height:1.12;letter-spacing:-.025em}
+.doc-sec p,.doc-sec li{color:var(--ink)}
+.doc-sec ul,.doc-sec ol{padding-left:20px;margin:8px 0 14px}
+.doc-sec li{margin-bottom:6px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:14px 0}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:14px 16px}
+.card b{display:block;margin-bottom:4px}
+.card p{margin:0;font-size:14.5px;color:var(--muted)}
+.tw{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{padding:10px 12px;text-align:left;border-top:1px solid var(--line);vertical-align:top}
+thead th{border-top:0;background:var(--code);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+code{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.88em;background:var(--code);padding:1px 5px;border-radius:4px}
+pre{margin:12px 0;padding:12px 14px;border-radius:8px;border:1px solid var(--line);background:var(--code);overflow-x:auto;font:13.5px/1.55 "IBM Plex Mono",ui-monospace,monospace}
+pre code{background:none;padding:0}
+.note{border-left:3px solid var(--accent);background:var(--surface);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14.5px}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.btn-p{display:inline-flex;align-items:center;padding:10px 16px;border-radius:6px;background:var(--accent);color:#fff!important;text-decoration:none;font-weight:700;font-size:14.5px}
+.btn-s{display:inline-flex;align-items:center;padding:10px 16px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink)!important;text-decoration:none;font-weight:600;font-size:14.5px}
+[data-ob-b]{display:none}
+html:not([lang|=id]) [data-ob-b=en],html[lang|=id] [data-ob-b=id]{display:block}
+@media(max-width:860px){.doc-wrap{grid-template-columns:minmax(0,1fr);gap:20px;padding-top:22px}.doc-toc{position:static}}
+</style>
+</head>
+<body class="ob-type">
+<!-- ob:header -->
+<header class="ob-header ob-top"><div class="ob-bar">
+<input type="checkbox" id="ob-nav-toggle" class="ob-toggle" aria-label="Toggle navigation menu">
+<!-- ob:slot-lead --><!-- /ob:slot-lead -->
+<a class="ob-brand" href="/" aria-label="Orebit PitOpt"><img src="/static/img/orebit-logo.png" width="28" height="28" alt=""><span class="ob-wordmark">Orebit</span><span class="ob-product">PitOpt</span></a>
+<div class="ob-drawer">
+<nav class="ob-nav" aria-label="Orebit">
+<a href="https://atlas.orebit.id/">GeoAtlas</a>
+<a href="https://geosuite.orebit.id/">GeoSuite</a>
+<a href="https://pitopt.orebit.id/" aria-current="page">PitOpt</a>
+<a href="https://orebit.id/explain/">Explain</a>
+<a href="https://orebit.id/mcp">MCP</a>
+<a href="/docs/"><span data-ob-l="en">Docs</span><span data-ob-l="id">Panduan</span></a>
+</nav>
+<div class="ob-controls"><!-- ob:slot-controls -->
+<button id="ob-lang" type="button" aria-label="Switch language">EN</button>
+<button id="ob-theme" type="button" aria-label="Toggle dark theme" aria-pressed="false">◐</button>
+<!-- /ob:slot-controls --></div>
+</div>
+<a class="ob-cta" href="/demo"><span data-ob-l="en">Open demo</span><span data-ob-l="id">Buka demo</span></a>
+<label for="ob-nav-toggle" class="ob-burger" aria-label="Menu" title="Menu"><svg class="ob-ico-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg><svg class="ob-ico-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></label>
+</div></header>
+<!-- /ob:header -->
+
+<main class="doc-wrap">
+<aside class="doc-toc" aria-label="Documentation sections">
+<p><span data-ob-l="id">Daftar isi</span><span data-ob-l="en">Contents</span></p>
+<a href="#install"><span data-ob-l="id">1. Demo vs instalasi lokal</span><span data-ob-l="en">1. Demo vs local install</span></a>
+<a href="#input"><span data-ob-l="id">2. Input data &amp; dari GeoSuite</span><span data-ob-l="en">2. Input data &amp; GeoSuite handoff</span></a>
+<a href="#workflow"><span data-ob-l="id">3. Alur optimasi &amp; MineLib</span><span data-ob-l="en">3. Workflow &amp; MineLib tutorial</span></a>
+<a href="#outputs"><span data-ob-l="id">4. Perintah CLI &amp; keluaran</span><span data-ob-l="en">4. CLI commands &amp; outputs</span></a>
+<a href="#mcp"><span data-ob-l="id">5. AI &amp; MCP lokal</span><span data-ob-l="en">5. Local AI &amp; MCP</span></a>
+<a href="#limits"><span data-ob-l="id">6. Verifikasi &amp; batasan</span><span data-ob-l="en">6. Verification &amp; limits</span></a>
+</aside>
+
+<div class="doc-main">
+<p class="eyebrow">OREBIT PITOPT · DOCS</p>
+<h1><span data-ob-l="id">Dokumentasi Orebit PitOpt</span><span data-ob-l="en">Orebit PitOpt Documentation</span></h1>
+<p class="lede">
+<span data-ob-l="id">Perangkat lunak sumber terbuka untuk optimasi batas pit eksak (max-flow), pushback, jadwal produksi, desain jenjang dan ramp, serta laporan Excel, PDF, dan DXF yang berjalan lokal di komputer Anda.</span>
+<span data-ob-l="en">Open-source open-pit optimisation (exact max-flow closure), pushbacks, production scheduling, benched pit design with ramps, and Excel, PDF, and DXF outputs running locally on your computer.</span>
+</p>
+<div class="actions">
+<a class="btn-p" href="/demo"><span data-ob-l="id">Buka demo publik</span><span data-ob-l="en">Open public demo</span></a>
+<a class="btn-s" href="https://github.com/ghoziankarami/pitopt/releases/latest"><span data-ob-l="id">Unduh Desktop (.dmg / .exe) ↗</span><span data-ob-l="en">Download Desktop (.dmg / .exe) ↗</span></a>
+<a class="btn-s" href="https://github.com/ghoziankarami/pitopt">GitHub · AGPL-3.0 ↗</a>
+</div>
+
+<section id="install" class="doc-sec">
+<h2><span data-ob-l="id">1. Demo publik vs instalasi lokal</span><span data-ob-l="en">1. Public demo vs local installation</span></h2>
+<div class="cards">
+<div class="card"><b><span data-ob-l="id">Demo publik (baca saja)</span><span data-ob-l="en">Public demo (read-only)</span></b><p><span data-ob-l="id">Jelajahi hasil sintetis open-pit emas, nikel, dan porfiri langsung di /demo tanpa instalasi. Unggah file dan simpan proyek dinonaktifkan.</span><span data-ob-l="en">Inspect precomputed synthetic open-pit gold, nickel, and porphyry runs at /demo with nothing to install. Uploads and writes are disabled.</span></p></div>
+<div class="card"><b><span data-ob-l="id">Aplikasi lokal (data sendiri)</span><span data-ob-l="en">Local app (your own data)</span></b><p><span data-ob-l="id">Pasang di laptop Anda via installer Desktop atau Python 3.10+. Seluruh model blok, topografi, dan hasil tersimpan di komputer Anda.</span><span data-ob-l="en">Install on your laptop via Desktop installer or Python 3.10+. Every block model, topography file, and run stays on your machine.</span></p></div>
+</div>
+<pre><code>git clone https://github.com/ghoziankarami/pitopt.git
+cd pitopt
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m pip install -e .
+python -m pitopt ui --root . --port 8765</code></pre>
+<p><span data-ob-l="id">Pengguna macOS/Linux juga bisa menjalankan <code>./PitOpt.command</code>, atau di Windows klik ganda <code>PitOpt.bat</code> maupun installer di <a href="https://github.com/ghoziankarami/pitopt/releases/latest">GitHub Releases ↗</a>.</span><span data-ob-l="en">On macOS/Linux you can also launch <code>./PitOpt.command</code>, or use <code>PitOpt.bat</code> / the desktop installers on <a href="https://github.com/ghoziankarami/pitopt/releases/latest">GitHub Releases ↗</a>.</span></p>
+</section>
+
+<section id="input" class="doc-sec">
+<h2><span data-ob-l="id">2. Input data &amp; handoff dari GeoSuite</span><span data-ob-l="en">2. Input data &amp; GeoSuite handoff</span></h2>
+<div data-ob-b="id">
+<p>PitOpt menerima <strong>model blok CSV</strong> (ekspor langsung dari <a href="https://geosuite.orebit.id/">Orebit GeoSuite Resource</a> atau format standar berisi koordinat <code>X, Y, Z</code>, densitas, domain/kelas, dan kolom kadar) serta <strong>topografi opsional</strong> (DXF atau CSV XYZ).</p>
+<ul>
+<li><strong>Wizard Proyek Baru (<code>Kelola → + Proyek baru</code>):</strong> mendeteksi kolom koordinat dan ukuran blok otomatis, lalu menandai setiap nilai yang Anda ketik sebagai <code>INPUT</code> dan default sebagai <code>ASUMSI</code>.</li>
+<li><strong>Reblocking otomatis:</strong> model sub-cell atau ukuran blok campuran otomatis ditandai untuk langkah <code>Reblock</code> (rata-rata kadar berbobot massa, domain dominan, rekonsiliasi volume) sebelum optimasi.</li>
+<li><strong>Cek sistem koordinat:</strong> topografi yang tidak bertampalan dengan model blok langsung ditolak sebagai ketidaksesuaian koordinat.</li>
+</ul>
+</div>
+<div data-ob-b="en">
+<p>PitOpt takes a <strong>block model CSV</strong> (exported straight from <a href="https://geosuite.orebit.id/">Orebit GeoSuite Resource</a> or any regular table with <code>X, Y, Z</code>, density, domain/class, and grade columns) plus an <strong>optional topography surface</strong> (DXF or CSV XYZ).</p>
+<ul>
+<li><strong>New Project Wizard (<code>Manage → + New project</code>):</strong> detects coordinate columns and block dimensions automatically, marking values you enter as <code>INPUT</code> and wizard defaults as <code>ASUMSI</code> on the Parameters screen.</li>
+<li><strong>Automatic reblocking:</strong> sub-celled or mixed-size models trigger a guided <code>Reblock</code> step (mass-weighted grades, dominant domain/class, volume reconciliation) before solving.</li>
+<li><strong>Coordinate check:</strong> a topography surface that does not overlap the block model is flagged immediately as a CRS mismatch.</li>
+</ul>
+</div>
+</section>
+
+<section id="workflow" class="doc-sec">
+<h2><span data-ob-l="id">3. Alur kerja &amp; tutorial data publik MineLib</span><span data-ob-l="en">3. Workflow &amp; MineLib public-data tutorial</span></h2>
+<div data-ob-b="id">
+<ol>
+<li><strong>02 QA Data:</strong> cek keteraturan grid, batas topografi, dan cakupan model blok (<code>pitopt validate</code>).</li>
+<li><strong>03 Parameter:</strong> tinjau harga logam, recovery multi-tahap, biaya tambang/proses, sudut lereng per sektor/domain, kapasitas pabrik, dan diskonto.</li>
+<li><strong>Pit by Pit &amp; Pit Final:</strong> jalankan nested pit shells berbasis Revenue Factor (RF) memakai solver <em>exact maximum closure</em> (SciPy Dinic).</li>
+<li><strong>Pushback, Jadwal &amp; Desain:</strong> pilih pushback, evaluasi jadwal periode (best/plan/worst case NPV), dan bangun desain jenjang + ramp beserta verifikasi IRA/OSA.</li>
+<li><strong>3D &amp; Penampang / Ekspor:</strong> periksa penampang skala asli dan ekspor paket laporan lengkap.</li>
+</ol>
+<div class="note"><strong>Tutorial dataset nyata (MineLib <code>marvin</code>, 53.271 blok Cu-Au, CC BY-SA 3.0):</strong> jalankan <code>python scripts/fetch_tutorial_data.py</code> di repo lokal lalu ikuti panduan langkah demi langkah di <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md">docs/TUTORIAL.md ↗</a>.</div>
+</div>
+<div data-ob-b="en">
+<ol>
+<li><strong>02 Data QA:</strong> check grid regularity, topography alignment, and block-model coverage (<code>pitopt validate</code>).</li>
+<li><strong>03 Parameters:</strong> review metal prices, multi-stage recoveries, mining/processing costs, sector/domain slope angles, plant capacity, and discount rate.</li>
+<li><strong>Pit by Pit &amp; Final Pit:</strong> solve nested Revenue Factor (RF) pit shells via exact maximum closure (SciPy Dinic).</li>
+<li><strong>Pushbacks, Schedule &amp; Design:</strong> select pushbacks, compare best/plan/worst-case NPV schedules, and generate benched pit designs with ramps and IRA/OSA checks.</li>
+<li><strong>3D &amp; Sections / Export:</strong> inspect true-scale and exaggerated sections and export the full deliverable bundle.</li>
+</ol>
+<div class="note"><strong>Real public-data tutorial (MineLib <code>marvin</code>, 53,271 Cu-Au blocks, CC BY-SA 3.0):</strong> run <code>python scripts/fetch_tutorial_data.py</code> locally and follow <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TUTORIAL.md">docs/TUTORIAL.md ↗</a>.</div>
+</div>
+</section>
+
+<section id="outputs" class="doc-sec">
+<h2><span data-ob-l="id">4. Perintah CLI &amp; berkas keluaran</span><span data-ob-l="en">4. CLI commands &amp; output files</span></h2>
+<pre><code>pitopt validate --config projects/example_tin/project.yaml
+pitopt run --config projects/example_tin/project.yaml
+pitopt ui --root . --port 8765</code></pre>
+<div class="tw">
+<table>
+<thead><tr><th><span data-ob-l="id">Berkas keluaran</span><span data-ob-l="en">Output file</span></th><th><span data-ob-l="id">Isi</span><span data-ob-l="en">Contents</span></th></tr></thead>
+<tbody>
+<tr><td><code>&lt;name&gt;_report.xlsx</code> / <code>.pdf</code></td><td><span data-ob-l="id">Ringkasan, Input, Parameter, Pit by Pit (RAF &amp; NPV), Pushback, Jadwal, Sensitivitas, Bench Summary, grafik, dan pernyataan cadangan.</span><span data-ob-l="en">Summary, Input, Parameters, Pit by Pit (RAF &amp; NPV), Pushbacks, Schedules, Sensitivity, Bench Summary, charts, and reserve statement.</span></td></tr>
+<tr><td><code>&lt;name&gt;_pit_shell.dxf</code> &amp; <code>_pit_face_position.dxf</code></td><td><span data-ob-l="id">Cangkang pit berjenjang serta posisi muka tambang terpotong topografi untuk CAD/GIS.</span><span data-ob-l="en">Benched design pit bowl and topography-clipped final face position for CAD/GIS.</span></td></tr>
+<tr><td><code>&lt;name&gt;_period_NN_end.dxf</code> &amp; <code>_pushback_NN_end.dxf</code></td><td><span data-ob-l="id">Permukaan akhir tiap periode (tahun) dan tiap pushback.</span><span data-ob-l="en">End-of-period and end-of-pushback mine surfaces.</span></td></tr>
+<tr><td><code>&lt;name&gt;_blocks.csv</code> &amp; <code>_3d_viewer.html</code></td><td><span data-ob-l="id">Model blok berlabel <code>in_pit</code>, <code>shell</code>, <code>pushback</code>, <code>period</code>, nilai blok, dan penampil 3D interaktif.</span><span data-ob-l="en">Tagged block model (<code>in_pit</code>, <code>shell</code>, <code>pushback</code>, <code>period</code>, block value) plus interactive 3D viewer.</span></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="mcp" class="doc-sec">
+<h2><span data-ob-l="id">5. AI Chat &amp; MCP lokal</span><span data-ob-l="en">5. Local AI Chat &amp; MCP</span></h2>
+<div data-ob-b="id">
+<p>PitOpt tersedia sebagai server MCP lokal lewat PyPI (<code>pitopt[mcp]</code>) agar Claude, Cursor, Codex, atau Antigravity bisa membaca ringkasan proyek, menguji sensitivitas, dan memeriksa hasil cadangan secara lokal:</p>
+</div>
+<div data-ob-b="en">
+<p>PitOpt ships a local MCP server via PyPI (<code>pitopt[mcp]</code>) so Claude, Cursor, Codex, or Antigravity can inspect runs, query reserve statements, and import GeoSuite CSVs locally:</p>
+</div>
+<pre><code>{
+  "mcpServers": {
+    "orebit-pitopt": { "command": "uvx", "args": ["--from", "pitopt[mcp]", "pitopt-mcp"] }
+  }
+}</code></pre>
+<p><a href="https://orebit.id/mcp.html"><span data-ob-l="id">Buka panduan setup MCP lengkap →</span><span data-ob-l="en">Open full step-by-step MCP tutorial →</span></a></p>
+</section>
+
+<section id="limits" class="doc-sec">
+<h2><span data-ob-l="id">6. Verifikasi, batasan &amp; lisensi</span><span data-ob-l="en">6. Verification, limitations &amp; licence</span></h2>
+<div data-ob-b="id">
+<ul>
+<li><strong>Verifikasi silang:</strong> partisi maximum closure diverifikasi 100% cocok antara SciPy Dinic, NetworkX preflow-push, brute force, dan benchmark MineLib <code>marvin</code> (<a href="https://orebit.id/verification.html">lihat bukti verifikasi →</a>).</li>
+<li><strong>Batasan jadwal vs desain jenjang:</strong> angka jadwal dan NPV menggambarkan cangkang optimasi; rekonsiliasi desain jenjang/ramp yang sudah dihaluskan perlu ditinjau ulang sebelum dipakai sebagai rencana tambang akhir.</li>
+<li><strong>Lisensi &amp; rujukan lengkap:</strong> kode berlisensi <strong>AGPL-3.0</strong>. Referensi teknis penuh tersedia di <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TECHNICAL.md">docs/TECHNICAL.md ↗</a> dan <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/METODOLOGI.md">docs/METODOLOGI.md ↗</a>.</li>
+</ul>
+<p><a href="https://orebit.id/docs.html">← Kembali ke FAQ &amp; Panduan Orebit</a></p>
+</div>
+<div data-ob-b="en">
+<ul>
+<li><strong>Independent verification:</strong> exact maximum-closure partitions are cross-checked 100% between SciPy Dinic, NetworkX preflow-push, brute force, and MineLib <code>marvin</code> (<a href="https://orebit.id/verification.html">see verification evidence →</a>).</li>
+<li><strong>Schedule vs bench-design boundary:</strong> schedule and NPV figures describe the optimisation shell; reconciled benched/ramped design material should be independently rescheduled before final mine sign-off.</li>
+<li><strong>Licence &amp; full reference:</strong> code is licensed under <strong>AGPL-3.0</strong>. Full technical documentation lives in <a href="https://github.com/ghoziankarami/pitopt/blob/main/docs/TECHNICAL.md">docs/TECHNICAL.md ↗</a>.</li>
+</ul>
+<p><a href="https://orebit.id/docs.html">← Back to Orebit FAQ &amp; Guides</a></p>
+</div>
+</section>
+</div>
+</main>
+
+<!-- ob:footer -->
+<footer class="ob-footer">
+  <div class="ob-wrap">
+    <div class="ob-footer-grid">
+      <div class="ob-footer-brand">
+        <a class="ob-brand" href="https://orebit.id/"><img src="/static/img/orebit-logo.png" width="30" height="30" alt=""><span class="ob-wordmark">Orebit</span></a>
+        <p><span data-ob-l="en">Open tools for geology, maps and mine planning. Built by a geologist in Indonesia.</span><span data-ob-l="id">Alat terbuka untuk geologi, peta, dan perencanaan tambang. Dibuat oleh geolog Indonesia.</span></p>
+        <a class="ob-support" href="https://saweria.co/orebitindonesia"><span aria-hidden="true">♥</span><span data-ob-l="en">Support Orebit</span><span data-ob-l="id">Dukung Orebit</span></a>
+        <p class="ob-note"><span data-ob-l="en">Voluntary. Every tool stays free.</span><span data-ob-l="id">Sukarela. Semua alat tetap gratis.</span></p>
+      </div>
+      <nav class="ob-col" aria-label="Projects">
+        <p><span data-ob-l="en">Projects</span><span data-ob-l="id">Proyek</span></p>
+        <a href="https://atlas.orebit.id/">GeoAtlas</a>
+        <a href="https://geosuite.orebit.id/">GeoSuite</a>
+        <a href="https://pitopt.orebit.id/">PitOpt</a>
+        <a href="https://orebit.id/mcp.html">MCP</a>
+        <a href="https://orebit.id/verification.html"><span data-ob-l="en">Verification</span><span data-ob-l="id">Verifikasi</span></a>
+      </nav>
+      <nav class="ob-col" aria-label="Learn">
+        <p><span data-ob-l="en">Learn</span><span data-ob-l="id">Belajar</span></p>
+        <a href="https://orebit.id/explain/">Orebit Explain</a>
+        <a href="https://orebit.id/docs.html"><span data-ob-l="en">FAQ &amp; guides</span><span data-ob-l="id">FAQ &amp; panduan</span></a>
+        <a href="https://atlas.orebit.id/docs/"><span data-ob-l="en">GeoAtlas docs</span><span data-ob-l="id">Docs GeoAtlas</span></a>
+        <a href="https://geosuite.orebit.id/docs/"><span data-ob-l="en">GeoSuite docs</span><span data-ob-l="id">Docs GeoSuite</span></a>
+        <a href="https://pitopt.orebit.id/docs/"><span data-ob-l="en">PitOpt docs</span><span data-ob-l="id">Docs PitOpt</span></a>
+        <a href="https://blog.orebit.id/">Blog</a>
+      </nav>
+      <nav class="ob-col" aria-label="Orebit">
+        <p>Orebit</p>
+        <a href="https://orebit.id/about.html"><span data-ob-l="en">About</span><span data-ob-l="id">Tentang</span></a>
+        <a href="mailto:contact@orebit.id"><span data-ob-l="en">Contact</span><span data-ob-l="id">Kontak</span></a>
+        <a href="https://orebit.id/privacy-policy.html"><span data-ob-l="en">Privacy</span><span data-ob-l="id">Privasi</span></a>
+        <a href="https://geosuite.orebit.id/terms/"><span data-ob-l="en">Licence &amp; terms</span><span data-ob-l="id">Lisensi &amp; ketentuan</span></a>
+      </nav>
+    </div>
+    <div class="ob-footer-bottom">
+      <div class="ob-social">
+        <a href="https://www.instagram.com/orebit.id/" rel="noopener" aria-label="Orebit on Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6" fill="currentColor"/></svg></a>
+        <a href="https://www.linkedin.com/company/orebit-id/" rel="noopener" aria-label="Orebit on LinkedIn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg></a>
+        <a href="https://github.com/ghoziankarami" rel="noopener" aria-label="Orebit source code on GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3.1-.4 6.4-1.5 6.4-7A5.4 5.4 0 0 0 20 4.8 5.1 5.1 0 0 0 19.9 1S18.7.6 16 2.5a13.4 13.4 0 0 0-7 0C6.3.6 5.1 1 5.1 1A5.1 5.1 0 0 0 5 4.8a5.4 5.4 0 0 0-1.5 3.7c0 5.4 3.3 6.6 6.4 7A3.4 3.4 0 0 0 9 18.1V22"/></svg></a>
+      </div>
+      <small>© 2026 Orebit · <span data-ob-l="en">GeoSuite and GeoAtlas are GPL-3.0, PitOpt is AGPL-3.0. Map data keeps its source licence.</span><span data-ob-l="id">GeoSuite dan GeoAtlas berlisensi GPL-3.0, PitOpt AGPL-3.0. Data peta mengikuti lisensi sumbernya.</span></small>
+    </div>
+  </div>
+</footer>
+<!-- /ob:footer -->
+<script>
+(function(){
+  var r=document.documentElement,lb=document.getElementById('ob-lang'),tb=document.getElementById('ob-theme');
+  function setLang(l,manual){r.lang=l;if(lb)lb.textContent=l==='id'?'EN':'ID';if(manual){try{localStorage.setItem('orebit-lang',l);localStorage.setItem('pitopt-lang',l);localStorage.setItem('orebit-language-choice',l);}catch(e){}}}
+  function setTheme(t){r.setAttribute('data-theme',t);if(tb)tb.setAttribute('aria-pressed',String(t==='dark'));try{localStorage.setItem('orebit-theme',t);localStorage.setItem('pitopt-theme',t);}catch(e){}}
+  var sl='id',st='light';
+  try{
+    var qp=new URLSearchParams(location.search).get('lang');
+    if(qp==='id'||qp==='en'){sl=qp;localStorage.setItem('orebit-lang',qp);localStorage.setItem('pitopt-lang',qp);localStorage.setItem('orebit-language-choice',qp);}
+    else{
+      var sv=localStorage.getItem('orebit-language-choice')||localStorage.getItem('orebit-lang')||localStorage.getItem('pitopt-lang');
+      if(sv==='en'||sv==='id')sl=sv;
+      else{
+        var ref=document.referrer?new URL(document.referrer).hostname:'';
+        var utm=new URLSearchParams(location.search).get('utm_source')||'';
+        var isIg=/(^|\.)instagram\.com$/i.test(ref)||/Instagram/i.test(navigator.userAgent||'')||/^(instagram|ig)$/i.test(utm);
+        var navId=/^id(-|$)/i.test(navigator.language||'');
+        var idTz=/(^|\.)orebit\.id$/i.test(location.hostname||'')&&/^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone||'');
+        sl=(isIg||navId||idTz)?'id':((navigator.language||'id').toLowerCase().indexOf('en')===0?'en':'id');
+      }
+    }
+    st=localStorage.getItem('orebit-theme')||localStorage.getItem('pitopt-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+  }catch(e){}
+  setLang(sl==='en'?'en':'id',false);setTheme(st==='dark'?'dark':'light');
+  if(lb)lb.addEventListener('click',function(){setLang(r.lang==='id'?'en':'id',true);});
+  if(tb)tb.addEventListener('click',function(){setTheme(r.getAttribute('data-theme')==='dark'?'light':'dark');});
+})();
+</script>
+</body>
+</html>

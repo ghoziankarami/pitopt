@@ -480,6 +480,8 @@ Development: `make setup` (venv + editable install with test/dev extras), `make 
 
 ## MCP servers & Unified Orebit Ecosystem
 
+New to MCP? Start with the [step-by-step tutorial](https://orebit.id/mcp.html); this section is the reference.
+
 PitOpt provides **two** MCP entry points plus cross-app parity across the Orebit Mineral Intelligence Suite (`Orebit GeoAtlas` -> `Orebit GeoSuite` -> `Orebit PitOpt`):
 
 ### 1. Headless Python stdio MCP (`pitopt.mcp_server`)
@@ -501,6 +503,8 @@ Bridges external MCP clients (`Claude Desktop`, `Cursor`, `Antigravity`, `Codex`
 - Protected by a 256-bit Bearer token (`hmac.compare_digest`), loopback `Host` verification, `Origin`/`Sec-Fetch-Site` rejection (`403`, zero CORS headers), sliding-window rate limiting (`429`), and body size cap (`413`).
 - Enable from **Kelola proyek -> Server MCP Lokal** in the local UI to copy the ready-to-paste `mcpServers` snippet.
 
+With a completed optimization open, ask “Use shells_table to identify the selected shell. Run plot_capture for pit-by-pit, then report_sharePdf.” Check tools/list first. The desktop PNG is MCP image content. Confirm the PDF in the application to send an embedded PDF resource. A client may show links or require manual export. The Python solver entry point does not capture a live screen. [Lamonto walkthrough](https://orebit.id/mcp.html#lamonto).
+
 ### 3. Unified Orebit Suite `mcpServers` Configuration
 
 Connect all three Orebit open-source engineering tools in a single client configuration for end-to-end exploration -> resource -> reserve workflows:
@@ -509,8 +513,8 @@ Connect all three Orebit open-source engineering tools in a single client config
 {
   "mcpServers": {
     "orebit-geoatlas": {
-      "command": "/absolute/path/to/orebit-geoatlas/.venv/bin/python",
-      "args": ["-m", "pipeline.mcp_server"]
+      "command": "uvx",
+      "args": ["orebit-geoatlas-mcp"]
     },
     "orebit-geosuite": {
       "url": "http://127.0.0.1:<geosuite-port>/mcp",
@@ -519,8 +523,8 @@ Connect all three Orebit open-source engineering tools in a single client config
       }
     },
     "orebit-pitopt": {
-      "command": "/absolute/path/to/pitopt/.venv/bin/python",
-      "args": ["-m", "pitopt.mcp_server"]
+      "command": "uvx",
+      "args": ["--from", "pitopt[mcp]", "pitopt-mcp"]
     },
     "orebit-pitopt-desktop": {
       "url": "http://127.0.0.1:<pitopt-mcp-port>/mcp",
@@ -531,6 +535,17 @@ Connect all three Orebit open-source engineering tools in a single client config
   }
 }
 ```
+
+
+### Compare the same chart across Orebit clients
+
+Select a server listing `plot_custom`. Use this example with the three largest Lamonto candidate counts from GeoAtlas.
+
+```json
+{"title":"Lamonto","type":"bar","x":["siliciclastic","carbonate","unconsolidated"],"y":[15,3,3]}
+```
+
+The result is PNG image content. Use equal-length arrays of up to 500 values. Other chart types are `line` and `scatter`. Optional fields are `xLabel`, `yLabel`, `y2` and `y2Label`. The optional second series must have the same length as `x`.
 
 ## Validation
 

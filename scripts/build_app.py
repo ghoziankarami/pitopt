@@ -5,7 +5,7 @@
     python scripts/build_app.py --label macos-arm64
 
 Produces:
-- macOS: `dist/PitOpt-<label>.dmg` (ad-hoc signed `.app` + Applications symlink) and `dist/PitOpt-<label>.zip`
+- macOS: `dist/PitOpt-<label>.dmg` (app + Applications symlink) and `dist/PitOpt-<label>.zip`
 - Windows: `dist/PitOpt-Setup-<label>.exe` (when Inno Setup `ISCC.exe` is available) and `dist/PitOpt-<label>.zip`
 
 The scientific engine sources are bundled as data because the run fingerprint hashes them.
@@ -67,8 +67,8 @@ def stage(name: str, stage_root: Path, with_results: bool) -> Path:
 
 
 def build_dmg(app_path: Path, dmg_path: Path) -> None:
-    """Ad-hoc sign PitOpt.app and pack a drag-to-Applications .dmg image on macOS."""
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_path)], check=True)
+    """Pack the signed app in a drag-to-Applications disk image."""
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_path)], check=True)
     with tempfile.TemporaryDirectory(prefix="pitopt-dmg-") as tmp:
         stage_dir = Path(tmp)
         shutil.copytree(app_path, stage_dir / app_path.name, symlinks=True)
@@ -109,6 +109,9 @@ def main() -> int:
     icon_file = ROOT / "assets" / "icons" / ("PitOpt.icns" if sys.platform == "darwin" else "PitOpt.ico")
     if icon_file.is_file():
         cmd += ["--icon", str(icon_file)]
+    identity = os.environ.get("MACOS_SIGN_IDENTITY") if sys.platform == "darwin" else None
+    if identity:
+        cmd += ["--codesign-identity", identity]
     if importlib.util.find_spec("webview") is not None:
         cmd += ["--collect-submodules", "webview", "--collect-data", "webview"]
         if sys.platform == "darwin":

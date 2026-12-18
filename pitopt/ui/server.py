@@ -681,7 +681,8 @@ def make_handler(app: App):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         def _file(self, path: Path, download: str | None = None) -> None:
             if not path.is_file():
@@ -701,16 +702,18 @@ def make_handler(app: App):
             elif path.suffix in (".css", ".js", ".html"):
                 self.send_header("Cache-Control", "no-cache")
             self.end_headers()
+            if self.command == "HEAD":
+                return
             with open(path, "rb") as f:
                 while chunk := f.read(1 << 16):
                     self.wfile.write(chunk)
 
-        def _body(self) -> dict:
+        def _body(self, limit: int = MAX_JSON_BODY) -> dict:
             length = int(self.headers.get("Content-Length") or 0)
             if length < 0:
                 raise ValueError("Content-Length tidak valid")
-            if length > MAX_JSON_BODY:
-                raise ValueError("JSON body must be at most 256 KiB")
+            if length > limit:
+                raise ValueError(f"JSON body must be at most {limit // 1024} KiB")
             def invalid_constant(value):
                 raise ValueError(f"non-finite JSON value: {value}")
             body = json.loads(self.rfile.read(length) or b"{}", parse_constant=invalid_constant)
@@ -872,6 +875,9 @@ def make_handler(app: App):
             raise KeyError(f"rute desain tidak dikenal: {route}")
 
         # ── routes ──
+        def do_HEAD(self):                           # noqa: N802
+            return self.do_GET()
+
         def do_GET(self):                            # noqa: N802
             if not self._guard():
                 return
@@ -967,7 +973,9 @@ def make_handler(app: App):
                     self.send_header("Content-Length", str(len(data)))
                     self.send_header("Content-Disposition", f'attachment; filename="{q["scenario"]}_paket.zip"')
                     self.end_headers()
-                    return self.wfile.write(data)
+                    if self.command != "HEAD":
+                        return self.wfile.write(data)
+                    return None
                 if url.path == "/static/vendor/plotly.min.js":
                     import plotly
 
@@ -977,6 +985,8 @@ def make_handler(app: App):
                     return self._file(STATIC / ("landing.html" if app.demo_mode else "index.html"))
                 if url.path in ("/index.html", "/demo", "/demo/"):
                     return self._file(STATIC / "index.html")
+                if url.path in ("/docs", "/docs/", "/docs/index.html"):
+                    return self._file(STATIC / "docs.html")
                 if url.path.startswith("/static/"):
                     target = (STATIC / url.path[len("/static/"):]).resolve()
                     if STATIC.resolve() not in target.parents:
@@ -1008,7 +1018,7 @@ def make_handler(app: App):
             try:
                 if url.path == "/api/upload":               # raw body, must not be parsed as JSON
                     return self._json(self._upload({k: v[0] for k, v in parse_qs(url.query).items()}))
-                body = self._body()
+                body = self._body(8 * 1024 * 1024) if url.path == "/api/mcp/reply" else self._body()
                 if app.demo_mode and url.path in {"/api/design/state", "/api/design/run", "/api/design/cancel"}:
                     if url.path != "/api/design/cancel" and body.get("project") not in app.demo_projects:
                         return self._json({"error": "proyek tidak tersedia di demo publik"}, 404)

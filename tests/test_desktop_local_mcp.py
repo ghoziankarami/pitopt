@@ -3,6 +3,7 @@
 """Security and JSON-RPC 2.0 contract tests for PitOpt's loopback desktop MCPController."""
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import threading
@@ -80,7 +81,14 @@ def test_mcp_controller_security_guards_and_jsonrpc_bridge():
                         {"name": "project.summary", "kind": "read", "description": "Active pit summary", "params": {}},
                     ])
                 elif job["type"] == "call":
-                    ctl.reply_bridge(job["id"], True, result={"ok": True, "command": job["name"], "data": {"npv": 123456}})
+                    out = {"ok": True, "command": job["name"], "data": {"npv": 123456}}
+                    if job["arguments"].get("attachment"):
+                        out["_mcp_attachment"] = {
+                            "mime": "application/pdf",
+                            "name": "test_report.pdf",
+                            "data": base64.b64encode(b"%PDF-1.4\n").decode(),
+                        }
+                    ctl.reply_bridge(job["id"], True, result=out)
 
         worker = threading.Thread(target=fake_ui_page, daemon=True)
         worker.start()
@@ -98,6 +106,15 @@ def test_mcp_controller_security_guards_and_jsonrpc_bridge():
             assert st == 200
             assert call_res["result"]["isError"] is False
             assert call_res["result"]["structuredContent"]["data"]["npv"] == 123456
+            _, _, attached = _request(
+                port,
+                body={"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "project_summary", "arguments": {"attachment": True}}},
+                headers=auth,
+            )
+            pdf = attached["result"]["content"][1]["resource"]
+            assert pdf["mimeType"] == "application/pdf"
+            assert base64.b64decode(pdf["blob"]) == b"%PDF-1.4\n"
+            assert "_mcp_attachment" not in attached["result"]["structuredContent"]
         finally:
             stop_evt.set()
             worker.join(timeout=2.0)
@@ -169,6 +186,40 @@ def test_ui_server_mcp_demo_403_and_browser_live_bridge(tmp_path):
                 assert st_call == 200
                 assert call_res["result"]["isError"] is False
                 assert call_res["result"]["structuredContent"]["data"]["project"] == "example_tin"
+                args = {"title":"Lamonto","type":"bar","x":["siliciclastic","carbonate","unconsolidated"],"y":[15,3,3]}
+                _, _, response = _request(mcp_port, headers=auth, body={
+                    "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+                    "params": {"name": "plot_custom", "arguments": args},
+                })
+                assert any(c.get("mimeType") == "image/png" and c["data"].startswith("iVBORw0KGgo")
+                           for c in response["result"]["content"])
+                for secondary in ([1, 2], [1]):
+                    _, _, chart = _request(mcp_port, headers=auth, body={
+                        "jsonrpc": "2.0", "id": 15, "method": "tools/call",
+                        "params": {"name": "plot_custom", "arguments": {
+                            "type": "bar", "title": "Ore", "x": ["A", "B"], "y": [5, 8], "y2": secondary,
+                        }},
+                    })
+                    assert chart["result"]["isError"] == (len(secondary) != 2)
+                # The selected shell backdrop must retain its CSS colour after SVG serialization.
+                page.evaluate("""() => {
+                  const main = document.querySelector("main");
+                  main.style.setProperty("--test-band", "#eef7f3");
+                  main.innerHTML = '<svg width="820" height="460"><rect width="820" height="460" style="fill:var(--test-band)"/></svg>';
+                }""")
+                _, _, reply = _request(mcp_port, headers=auth, body={
+                    "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                    "params": {"name": "plot_capture", "arguments": {}},
+                })
+                png = next(c["data"] for c in reply["result"]["content"] if c["type"] == "image")
+                assert page.evaluate("""async data => {
+                  const img = new Image();
+                  img.src = "data:image/png;base64," + data;
+                  await img.decode();
+                  const ctx = document.createElement("canvas").getContext("2d");
+                  ctx.drawImage(img, 0, 0);
+                  return [...ctx.getImageData(20, 20, 1, 1).data];
+                }""", png) == [238, 247, 243, 255]
             finally:
                 browser.close()
     finally:

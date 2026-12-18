@@ -465,6 +465,7 @@ def test_ai_chat_e2e_security_csp_commands_and_ui(browser, app_site, mock_ai_ser
         assert "Request failed:" in redirect_txt and "Permintaan gagal:" not in redirect_txt
         assert page.evaluate("[...window.__pitopt.i18n.missing]") == []
 
+        page.once("dialog", lambda dialog: dialog.accept())
         # ── 5. Scripted tool-calling roundtrip, XSS defense, raw gate, /v1 normalization, 400/422 fallback ──
         allowed_state.reset([
             {
@@ -477,6 +478,7 @@ def test_ai_chat_e2e_security_csp_commands_and_ui(browser, app_site, mock_ai_ser
                             {"id": "tc2", "type": "function", "function": {"name": "design.status", "arguments": "{}"}},
                             {"id": "tc3", "type": "function", "function": {"name": "project.summary", "arguments": '{"raw":true}'}},
                             {"id": "tc4", "type": "function", "function": {"name": "project.summary", "arguments": '{"includeRaw":true}'}},
+                            {"id": "pdf", "type": "function", "function": {"name": "report_sharePdf", "arguments": "{}"}},
                             {"id": "tc5", "type": "function", "function": {"name": "export.pdf", "arguments": "{}"}},
                         ],
                     }
@@ -513,6 +515,11 @@ def test_ai_chat_e2e_security_csp_commands_and_ui(browser, app_site, mock_ai_ser
 
         req1_msgs = allowed_state.requests[1]["body"]["messages"]
         tool_replies = {m["name"] + ":" + m["tool_call_id"]: json.loads(m["content"]) for m in req1_msgs if m.get("role") == "tool"}
+        pdf_link = page.locator('#pitoptChatMessages a[download="example_tin_report.pdf"]').last
+        assert pdf_link.get_attribute("href").startswith("data:application/pdf;base64,JVBERi0")
+        assert "_mcp_attachment" not in json.dumps(req1_msgs)
+        assert "JVBERi0" not in json.dumps(req1_msgs)
+        assert "JVBERi0" not in page.locator("#pitoptChatMessages").text_content()
         assert tool_replies["project.summary:tc1"]["ok"] is True
         assert tool_replies["project.summary:tc1"]["data"]["project"] == "example_tin"
         assert tool_replies["project.summary:tc1"]["data"]["kpis"]["final_rf"] is not None
