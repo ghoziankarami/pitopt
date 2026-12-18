@@ -746,8 +746,9 @@ const COMMANDS = {
       if (S.demoMode) return fail("Open PitOpt Desktop to share a report through MCP.");
       const file = S.results?.outputs?.find(f => f.name.endsWith("_report.pdf"));
       if (!S.project || !S.scenario || !file) return fail("Run the active PitOpt scenario to generate its PDF first.");
-      const query = qs({ project: S.project, scenario: S.scenario, file: file.name });
-      if (!window.confirm("Kirim PDF hasil PitOpt ke chat MCP yang meminta?")) return fail("PDF sharing was cancelled.");
+      const { project, scenario, results } = S;
+      const query = qs({ project, scenario, file: file.name });
+      if (!window.confirm("Lampirkan PDF hasil PitOpt ke chat yang meminta?")) return fail("PDF sharing was cancelled.");
       const response = await fetch(`/api/download?${query}`);
       if (!response.ok) return fail("PitOpt could not read the current run PDF. Check the result and try again.");
       const blob = await response.blob();
@@ -758,6 +759,8 @@ const COMMANDS = {
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+      if (project !== S.project || scenario !== S.scenario || results !== S.results) return fail("The active result changed. Request the PDF again.");
+      if (!data.startsWith("JVBERi0")) return fail("Invalid PDF report.");
       return { ...ok({ filename: file.name }), _mcp_attachment: { mime: "application/pdf", name: file.name, data } };
     },
   },

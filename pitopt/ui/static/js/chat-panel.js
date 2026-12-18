@@ -516,6 +516,13 @@ function renderMessages() {
       pCard.append(img, foot);
       card.appendChild(pCard);
     }
+    if (item.pdf) {
+      card.appendChild(el("a", {
+        className: "pitopt-chat-btn",
+        href: "data:application/pdf;base64," + item.pdf.data,
+        download: item.pdf.name,
+      }, tr("Unduh PDF")));
+    }
     if (item.text) {
       card.appendChild(item.role === "model" ? renderMarkdown(item.text) : el("p", { className: "pitopt-chat-msg-body" }, item.text));
     }
@@ -1138,12 +1145,23 @@ async function sendMessage() {
           result = await window.PitOptCommands.run(cmdName, parsedArgs, { allowRaw: allowRawForTurn });
         }
 
+        // Attachments belong to the local UI, never the model or its text transcript.
+        const attachment = result?._mcp_attachment;
+        if (attachment) {
+          result = { ...result };
+          delete result._mcp_attachment;
+        }
+        const pdf = cmdName === "report.sharePdf" && result?.ok && attachment?.mime === "application/pdf"
+          && typeof attachment.data === "string" && attachment.data.startsWith("JVBERi0")
+          ? { data: attachment.data, name: /^[a-zA-Z0-9_-]+\.pdf$/.test(attachment.name) ? attachment.name : "pitopt-report.pdf" }
+          : undefined;
         const imgKey = result && result.ok && result.data && result.data.imageKey;
         const capturedUrl = (imgKey && window.__pitoptChatCapturedPlots) ? window.__pitoptChatCapturedPlots[imgKey] : null;
         transcript.push({
           role: "tool-result",
           toolName: cmdName,
           ok: !!(result && result.ok),
+          pdf,
           plotImage: capturedUrl ? { url: capturedUrl, title: (result.data && (result.data.title || result.data.plot)) || cmdName } : undefined,
           jsonText: JSON.stringify(result, null, 2),
         });
