@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 Moving a pit outline sideways by a distance that depends on which way the
 wall faces.

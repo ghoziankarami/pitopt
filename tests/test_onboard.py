@@ -300,4 +300,43 @@ def test_orebit_datasets_manifest_and_sha256_verification(tmp_path):
     assert sha256_file(f) != "0" * 64
 
 
+def test_inspect_csv_handles_all_nan_inf_and_mixed_text_columns_json_safely(tmp_path):
+    import json
+
+    p_nan = tmp_path / "all_nan_aux.csv"
+    p_nan.write_text(
+        "# Orebit GeoSuite Resource Export\n"
+        "x,y,z,dx,dy,dz,density,au_gpt,empty_aux\n"
+        "10,10,10,10,10,5,2.7,1.5,\n"
+        "20,10,10,10,10,5,2.7,2.1,\n"
+    )
+    info_nan = onboard.inspect_file(p_nan)
+    json.dumps(info_nan, allow_nan=False)
+    assert "au_gpt" in info_nan["stats"]
+    assert "empty_aux" not in info_nan["stats"]
+
+    p_inf = tmp_path / "inf_grade.csv"
+    p_inf.write_text(
+        "x,y,z,dx,dy,dz,density,au_gpt\n"
+        "10,10,10,10,10,5,2.7,1.5\n"
+        "20,10,10,10,10,5,2.7,inf\n"
+    )
+    info_inf = onboard.inspect_file(p_inf)
+    json.dumps(info_inf, allow_nan=False)
+    assert info_inf["stats"]["au_gpt"] == [1.5, 1.5]
+    assert any("Inf" in w for w in info_inf["warnings"])
+
+    p_bdl = tmp_path / "mixed_bdl.csv"
+    p_bdl.write_text(
+        "x,y,z,dx,dy,dz,density,au_gpt,notes_num\n"
+        + "".join(f"{i * 10},10,10,10,10,5,2.7,{1.0 + i * 0.1},{i}\n" for i in range(1, 10))
+        + "100,10,10,10,10,5,2.7,2.5,<0.01\n"
+    )
+    info_bdl = onboard.inspect_file(p_bdl)
+    json.dumps(info_bdl, allow_nan=False)
+    assert info_bdl["stats"]["notes_num"] == [1.0, 9.0]
+    assert any("non-numerik" in w for w in info_bdl["warnings"])
+
+
+
 

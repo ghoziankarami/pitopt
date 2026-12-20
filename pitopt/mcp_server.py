@@ -167,12 +167,32 @@ class PitOptCommands:
         self.session.result = None
         return f"Revenue factors set to {revenue_factors}."
 
+    def _missing_input_message(self, cfg) -> str | None:
+        from pathlib import Path
+
+        bm_path = Path(cfg.block_model.path)
+        if not bm_path.exists():
+            return (
+                f"Block model file not found: {bm_path}. "
+                "Update block_model.path in project.yaml or load a project with an existing CSV."
+            )
+        surf_path = getattr(cfg.surface, "path", None) if cfg.surface is not None else None
+        if surf_path is not None and not Path(surf_path).exists():
+            return (
+                f"Surface topography file not found: {surf_path}. "
+                "Update surface.path in project.yaml or use a flat elevation."
+            )
+        return None
+
     def validate_loaded_project(self) -> str:
         """Run pre-flight validation on the currently loaded project."""
         if self.session.config is None:
             return "No project loaded — call load_project first."
         cfg = self.session.config
         cfg.validate()
+        missing = self._missing_input_message(cfg)
+        if missing is not None:
+            return missing
         blocks = clip_to_surface(load_block_model(cfg.block_model, cfg.economics), load_elevation(cfg))
         bm = cfg.block_model
         levels = cfg.slope.max_bench_levels or auto_bench_levels(
@@ -191,6 +211,9 @@ class PitOptCommands:
         """Solve every revenue-factor shell for the loaded project and write outputs."""
         if self.session.config is None:
             return "No project loaded — call load_project first."
+        missing = self._missing_input_message(self.session.config)
+        if missing is not None:
+            return missing
 
         result = run(self.session.config, verbose=False)
         self.session.result = result

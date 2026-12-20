@@ -20,8 +20,6 @@ data stays on it.
 &nbsp;·&nbsp; **[MineLib real-data tutorial →](docs/TUTORIAL.md)**
 &nbsp;·&nbsp; **[Install it locally →](#install)**
 
-[PitOpt documentation](https://pitopt.orebit.id/docs/) · [Open-pit datasets](https://github.com/ghoziankarami/orebit-datasets/blob/main/docs/USE_WITH_OREBIT_APPS.md) · [MCP setup](https://orebit.id/mcp.html) · [Orebit FAQ](https://orebit.id/docs.html#faq) · [Explain](https://orebit.id/explain/) · [Wiki](https://blog.orebit.id/)
-
 ## Features
 
 - **Exact ultimate-pit optimisation.** Every shell is a maximum closure solved

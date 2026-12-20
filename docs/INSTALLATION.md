@@ -2,9 +2,7 @@
 
 Try the [live workspace](https://pitopt.orebit.id/demo) first: it uses a synthetic case study and is read-only (see the [Demo vs Local feature matrix](FEATURE-MATRIX.md) for what runs in-browser vs locally). To run PitOpt on your own computer with your own block models — or follow the [step-by-step MineLib `marvin` real-data tutorial](TUTORIAL.md) — follow the steps for your platform. Setup installs everything the first time you launch it.
 
-For a desktop installation, choose the [latest release](https://github.com/ghoziankarami/pitopt/releases/latest). Download `PitOpt-Setup-windows-x64.exe` on Windows x64 or `PitOpt-macos-arm64.dmg` on Apple silicon. [Follow the MineLib tutorial](TUTORIAL.md) after installation.
-
-**Requirements for installation from source**
+**Requirements**
 
 - **Python 3.10 or newer** — check with `python3 --version` (Windows: `py -3 --version`). The Python that ships with macOS is too old; install a current one from [python.org](https://www.python.org/downloads/) or with `brew install python`.
 - **Git** — or use the ZIP download described below.

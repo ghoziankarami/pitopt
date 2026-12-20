@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 Slope precedence: which blocks must come out before a given block can.
 

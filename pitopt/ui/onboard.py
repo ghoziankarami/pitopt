@@ -10,6 +10,7 @@ parameter the user did not touch is recorded in `provenance` as an assumption.
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -102,8 +103,19 @@ def inspect_csv(path: Path) -> dict:
     numeric = [c for c in columns if pd.api.types.is_numeric_dtype(head[c])]
     guess = {k: _match(columns, v) for k, v in _GUESS.items()}
     coords = [guess[k] for k in ("x", "y", "z")]
+    def _json_cell(v):
+        if v is None:
+            return None
+        if isinstance(v, (float, np.floating)):
+            f = float(v)
+            return f if math.isfinite(f) else None
+        if isinstance(v, (int, np.integer)):
+            return int(v)
+        return None if pd.isna(v) else v
+
+    preview = [[_json_cell(v) for v in row] for row in head.head(5).astype(object).values.tolist()]
     info: dict = {"kind": "block_model", "columns": columns, "numeric": numeric, "guess": guess,
-                  "preview": head.head(5).astype(object).where(head.head(5).notna(), None).values.tolist(), "warnings": []}
+                  "preview": preview, "warnings": []}
     info.update(parse_csv_comment_metadata(path))
     if not all(coords):
         info["warnings"].append("Kolom koordinat X/Y/Z tidak terdeteksi otomatis — pilih manual.")
@@ -112,11 +124,22 @@ def inspect_csv(path: Path) -> dict:
 
     xyz = pd.read_csv(path, usecols=coords, comment="#")
     info["rows"] = int(len(xyz))
-    info["extent"] = {k: [float(xyz[c].min()), float(xyz[c].max())] for k, c in zip("xyz", coords)}
+    if len(xyz) == 0:
+        raise ValueError("CSV contains no data rows.")
+    extent = {}
     size, regular = {}, True
     for k, c in zip("xyz", coords):
-        s, ok = _spacing(xyz[c].to_numpy())
-        size[k], regular = s, regular and ok
+        vals = pd.to_numeric(xyz[c], errors="coerce").to_numpy(dtype=float)
+        if np.isinf(vals).any():
+            raise ValueError(f"Coordinate column {c!r} contains non-finite values.")
+        finite = vals[np.isfinite(vals)]
+        if len(finite):
+            extent[k] = [float(finite.min()), float(finite.max())]
+            s, ok = _spacing(finite)
+            size[k], regular = s, regular and ok
+        else:
+            raise ValueError(f"Coordinate column {c!r} contains no valid numeric values.")
+    info["extent"] = extent
     info["spacing"] = size
     info["regular"] = regular
     if not regular:
@@ -133,13 +156,35 @@ def inspect_csv(path: Path) -> dict:
         info["warnings"].append("Ada koordinat blok ganda.")
     others = [c for c in numeric if c not in coords and c not in [guess[k] for k in ("dx", "dy", "dz")]]
     if others:
-        table = pd.read_csv(path, usecols=others, comment="#")
-        info["stats"] = {c: [float(table[c].min()), float(table[c].max())] for c in others}
-        sentinel_cols = [c for c in others if (table[c] == -999).any()]
+        table = pd.read_csv(path, usecols=others, comment="#", low_memory=False)
+        stats: dict[str, list[float]] = {}
+        sentinel_cols, non_finite_cols, mixed_text_cols = [], [], []
+        for c in others:
+            raw_col = table[c]
+            coerced = pd.to_numeric(raw_col, errors="coerce")
+            if (raw_col.notna() & coerced.isna()).any():
+                mixed_text_cols.append(c)
+            arr = coerced.to_numpy(dtype=float)
+            if np.isinf(arr).any():
+                non_finite_cols.append(c)
+            finite = arr[np.isfinite(arr)]
+            if len(finite):
+                stats[c] = [float(finite.min()), float(finite.max())]
+                if (finite == -999).any():
+                    sentinel_cols.append(c)
+        info["stats"] = stats
         if sentinel_cols:
             info["warnings"].append(
                 f"Terdeteksi nilai sentinel -999 (blok belum terestimasi) pada kolom {', '.join(sentinel_cols)} — "
                 "saring baris unestimated atau jalankan reblock sebelum optimasi."
+            )
+        if non_finite_cols:
+            info["warnings"].append(
+                f"Terdeteksi nilai tidak berhingga (Inf/-Inf) pada kolom {', '.join(non_finite_cols)} — periksa sebelum optimasi."
+            )
+        if mixed_text_cols:
+            info["warnings"].append(
+                f"Terdeteksi nilai teks non-numerik pada kolom {', '.join(mixed_text_cols)} — periksa sebelum memilih kolom ini sebagai kadar/densitas."
             )
     if all(size.get(k) for k in ("x", "y", "z")):
         try:

@@ -296,3 +296,16 @@ def test_mcp_multiproduct_validation_density_cutoff_and_reserve_tools(tmp_path):
     handoff_txt = cmds.import_geosuite_resource_csv(str(csv_path), "handoff_check")
     assert "EPSG:32748" in handoff_txt and "MSL" in handoff_txt
 
+
+def test_missing_block_model_returns_actionable_message(tmp_path):
+    yaml_path = _copy_example_tin(tmp_path)
+    (yaml_path.parent / "example_block_model.csv").unlink()
+    cmds = PitOptCommands()
+    loaded = cmds.load_project(str(yaml_path))
+    assert "Project 'example_tin'" in loaded
+    val_msg = cmds.validate_loaded_project()
+    assert "Block model file not found" in val_msg
+    run_msg = cmds.run_pit_optimization()
+    assert "Block model file not found" in run_msg
+
+

@@ -316,3 +316,4 @@ def test_head_requests_return_200_with_empty_body(demo_server):
             assert resp.status == 200
             assert int(resp.headers.get("Content-Length", "0")) > 0
             assert resp.read() == b""
+

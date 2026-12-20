@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 Configuration of the detailed pit design (design.detail, PRD F-DES-6): sectors, berm criteria, crest
 smoothing, the geotechnical limits, the haul road and the grade classes — and the checks that refuse a

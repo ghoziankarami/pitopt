@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 Strategic pit planning, following the standard nested-shell workflow
 (Whittle's methodology, used the same way in Datamine NPVS, Deswik and
