@@ -124,18 +124,21 @@ def inspect_csv(path: Path) -> dict:
 
     xyz = pd.read_csv(path, usecols=coords, comment="#")
     info["rows"] = int(len(xyz))
+    if len(xyz) == 0:
+        raise ValueError("CSV contains no data rows.")
     extent = {}
     size, regular = {}, True
     for k, c in zip("xyz", coords):
         vals = pd.to_numeric(xyz[c], errors="coerce").to_numpy(dtype=float)
+        if np.isinf(vals).any():
+            raise ValueError(f"Coordinate column {c!r} contains non-finite values.")
         finite = vals[np.isfinite(vals)]
         if len(finite):
             extent[k] = [float(finite.min()), float(finite.max())]
             s, ok = _spacing(finite)
             size[k], regular = s, regular and ok
         else:
-            extent[k] = [None, None]
-            size[k], regular = None, False
+            raise ValueError(f"Coordinate column {c!r} contains no valid numeric values.")
     info["extent"] = extent
     info["spacing"] = size
     info["regular"] = regular
