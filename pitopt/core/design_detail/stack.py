@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 The bench stack: crest and toe outline of every bench, built from one
 anchor outline by repeated offsetting.

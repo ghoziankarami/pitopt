@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 Independent geometric checks on a solved pit.
 

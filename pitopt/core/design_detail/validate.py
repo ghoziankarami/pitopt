@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 """
 The checks that say whether a design can be built and defended.
 

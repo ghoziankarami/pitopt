@@ -9,7 +9,9 @@ keeps a fresh checkout (and CI) honest without needing a earlier `make example`.
 .pytest_runs/ and rebuilt only when the engine source or the example inputs change.
 """
 import hashlib
+import platform
 import shutil
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +20,9 @@ RUNS = ROOT / ".pytest_runs"
 
 def _key() -> str:
     h = hashlib.sha256()
+    h.update(platform.python_version().encode())
+    for package in ("numpy", "pandas", "scipy", "shapely"):
+        h.update(f"{package}={_pkg_version(package)}".encode())
     files = (sorted(ROOT.glob("pitopt/**/*.py")) + sorted((ROOT / "projects/example_tin").glob("*.*"))
              + [ROOT / "tests/variants.py"])
     for f in files:
