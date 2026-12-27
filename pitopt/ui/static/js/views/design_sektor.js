@@ -67,11 +67,11 @@ function panel(s, i, configured) {
   const dis = !configured;
   // data-on (not data-act): this is a typed field, fired by the app shell's "change" listener on blur/Tab/Enter,
   // not by the click listener that data-act hooks into — a plain click would leave whatever was typed unsaved.
-  const num = (label, key, unit, v, extra = "") => `<div class="fld"><label>${label}</label><div class="inp"><input type="number" step="any" value="${v ?? ""}" data-on="dSecField" data-i="${i}" data-key="${key}" ${dis ? "readonly" : ""} ${extra}><span class="unit">${unit}</span></div></div>`;
+  const num = (label, key, unit, v, extra = "") => { const id = `dsec-${i}-${key}`; return `<div class="fld"><label for="${id}">${label}</label><div class="inp"><input id="${id}" type="number" step="any" value="${v ?? ""}" data-on="dSecField" data-i="${i}" data-key="${key}" ${dis ? "readonly" : ""} ${extra}><span class="unit">${unit}</span></div></div>`; };
   return `<div class="card"><div class="cardhead"><div><div class="navh" style="padding:0">SEKTOR TERPILIH</div><h2 style="font-size:18px">${esc(s.name)}</h2></div><span class="grow"></span>${(D.state.provenance?.[`design.detail.sectors.${s.name}.ira_max_deg`]?.source === "asumsi") ? `<span class="tagc asumsi">BATAS ASUMSI</span>` : ""}</div>
     <div class="dd-two">${num("Azimut mulai", "azimuth_from", "°", cfg.azimuth_from)}${num("Azimut akhir", "azimuth_to", "°", cfg.azimuth_to)}</div>
     <div class="dd-two">
-      <div class="fld"><label>Tinggi bench <span class="badge default">GLOBAL</span></label><div class="inp"><input type="number" value="${s.bench_height}" readonly><span class="unit">m</span></div><div class="hint">Bench berbagi elevasi di seluruh pit.</div></div>
+      <div class="fld"><label for="dsec-${i}-bench_height">Tinggi bench <span class="badge default">GLOBAL</span></label><div class="inp"><input id="dsec-${i}-bench_height" type="number" value="${s.bench_height}" readonly><span class="unit">m</span></div><div class="hint">Bench berbagi elevasi di seluruh pit.</div></div>
       ${num(`Sudut muka β`, "face_angle_deg", "°", cfg.face_angle_deg ?? "", `placeholder="${s.face_angle_deg}"`)}
       ${num("Berm tiap N", "berm_every_n_benches", "bench", cfg.berm_every_n_benches ?? "", `placeholder="${s.berm_every_n}" step="1"`)}<span></span>
       ${num("IRA maks", "ira_max_deg", "°", cfg.ira_max_deg ?? "")}${num("OSA maks", "osa_max_deg", "°", cfg.osa_max_deg ?? "")}

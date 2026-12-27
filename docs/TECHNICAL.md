@@ -81,7 +81,7 @@ Serves a local single-user app on `127.0.0.1` (standard library HTTP server, no 
 
 Cash flow per period is the sum of the blocks assigned to that period. Whole blocks obey the configured plant and material-movement capacities; a block exceeding one period's capacity or an infeasible fixed horizon is rejected. NPV discounts these actual period cash flows. Schedule and NPV describe the optimisation shell; reconciled bench-design material is not yet fully rescheduled or costed. See [acceptance and limitations](HANDOVER_CREDIBILITY_USABILITY.md).
 
-Screens: Ringkasan, Pit by Pit, Pit Final (choose a shell and re-run), Pushback, Rencana Periode, Desain, Sensitivitas, 3D & Penampang (Plotly, vertical exaggeration, section lines), Parameter (with provenance badges, live derived values, save/duplicate scenario), Jalankan (progress + log), Bandingkan, Ekspor (selective zip).
+Screens: Ringkasan, Pit by Pit, Pit Final (choose a shell and re-run), Pushback, Rencana Periode, Desain, Sensitivitas, 3D & Penampang (Three.js 3D Studio, vertical exaggeration, section lines), Parameter (with provenance badges, live derived values, save/duplicate scenario), Jalankan (progress + log), Bandingkan, Ekspor (selective zip).
 
 Edited parameters never overwrite a scenario: changes are saved as a new `projects/<project>/<name>.yaml`. One optimisation runs at a time. The server only reads and writes inside the project root.
 
@@ -492,7 +492,9 @@ Runs standalone without a browser UI:
 python -m pitopt.mcp_server
 ```
 
-Tools: `load_project`, `validate_loaded_project`, `set_product_price`, `set_costs`, `set_slope`, `set_revenue_factors`, `set_reserve_filter`, `run_pit_optimization`, `get_pit_report`, `get_reserve_statement`, `get_bench_summary`, `build_detail_design`, `reblock_model`, `import_geosuite_resource_csv`, `audit_provenance`.
+Tools: `load_project`, `validate_loaded_project`, `set_product_price`, `set_costs`, `set_slope`, `set_revenue_factors`, `set_reserve_filter`, `run_pit_optimization`, `get_pit_report`, `get_reserve_statement`, `get_bench_summary`, `build_detail_design`, `reblock_model`, `import_geosuite_resource_csv`, `create_project_from_geosuite_csv`, `get_pit_images`, `audit_provenance`.
+
+`create_project_from_geosuite_csv` turns a GeoSuite Resource CSV (audit format preferred) into a loaded project. It reads the element, grade unit, CRS, block size and volume inside the solid from the file. Every price, cost, recovery, slope, capacity and discount rate comes from the user; a missing one is returned as a question and nothing is written. Grades in kg/m3 or g/m3 use costs per m3 and need no density: the project stores `block_model.density_known: false`, material is reported in m3, and no rock tonnage is given. `get_pit_images` returns the pushback section and plan as PNG images.
 
 ### 2. Opt-in Desktop UI Loopback HTTP MCP (`pitopt.ui.mcp_controller`)
 

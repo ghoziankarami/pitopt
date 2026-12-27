@@ -9,7 +9,7 @@ import { api, toast } from "../util.js";
 
 const fresh = () => ({
   state: null, block: null, topo: null, err: null, loading: true, draft: {}, job: null, live: [], result: null, notice: null,
-  rl: null, plan: null, planBusy: false, section: null, line: null, layers: { shell: true, bench: true, ramp: true, sector: true, blocks: true },
+  rl: null, plan: null, planBusy: false, section: null, line: null, layers: { shell: true, topo: false, face: true, bench: true, ramp: true, sector: true, blocks: true },
   color: null, ve: 2, sel: 0, tab: "param", exported: null, supportPrompt: false, baseline: null,
 });
 export const D = { key: "", selectionVersion: -1, ...fresh() };

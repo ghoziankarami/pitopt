@@ -109,9 +109,22 @@ async function refreshRam() {
   w.ramBusy = false;
 }
 
-const sel = (path, options, value, blank = "— tidak ada —") => `<select data-on="wset" data-path="${path}">${blank === null ? "" : `<option value="">${blank}</option>`}${options.map((o) => `<option ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-const num = (path, value, ph = "") => `<input type="text" inputmode="decimal" data-on="wset" data-path="${path}" data-num="1" value="${esc(value ?? "")}" placeholder="${esc(ph)}">`;
-const fld = (label, input, hint = "") => `<div class="fld"><label>${label}</label>${input}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+const upId = (path) => "up-" + String(path).replace(/[^a-zA-Z0-9_-]+/g, "-");
+const sel = (path, options, value, blank = "— tidak ada —", attrs = "") => `<select id="${esc(upId(path))}" data-on="wset" data-path="${path}" ${attrs}>${blank === null ? "" : `<option value="">${blank}</option>`}${options.map((o) => `<option ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+const num = (path, value, ph = "", attrs = "") => `<input id="${esc(upId(path))}" type="text" inputmode="decimal" data-on="wset" data-path="${path}" data-num="1" value="${esc(value ?? "")}" placeholder="${esc(ph)}" ${attrs}>`;
+const fld = (label, input, hint = "") => {
+  let ctl = input;
+  let idMatch = ctl.match(/<(?:input|select|textarea)\b[^>]*\bid="([^"]+)"/);
+  let id = idMatch ? idMatch[1] : "";
+  if (!id) {
+    const pathMatch = ctl.match(/<(?:input|select|textarea)\b[^>]*\bdata-path="([^"]+)"/);
+    if (pathMatch) {
+      id = upId(pathMatch[1]);
+      ctl = ctl.replace(/<(input|select|textarea)\b/, `<$1 id="${esc(id)}"`);
+    }
+  }
+  return `<div class="fld"><label${id ? ` for="${esc(id)}"` : ""}>${label}</label>${ctl}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+};
 const drop = (kind, title, hint, done) => `<label class="drop ${done ? "done" : ""}"><input type="file" hidden data-on="wfile" data-kind="${kind}" accept="${kind === "block" ? ".csv" : ".dxf,.csv"}">
   <b>${title}</b><span class="muted small">${done ? `<span class="good">✓</span> ${esc(done)}` : hint}</span></label>`;
 
@@ -291,11 +304,11 @@ export function render() {
       ${fld("Biaya tambang <span class='muted xs'>USD/t</span>", num("eco.mining_cost_per_tonne", w.eco.mining_cost_per_tonne), "Wajib diisi.")}${fld("Biaya proses (umpan) <span class='muted xs'>USD/t</span>", num("eco.processing_cost_per_tonne", w.eco.processing_cost_per_tonne))}
     </div>
     <h3 style="margin:18px 0 8px;font-size:13px">Produk</h3>
-    <div style="overflow:auto"><table class="t"><thead><tr><th class="l">Nama</th><th class="l">Kolom kadar</th><th>Harga</th><th class="l">Satuan</th><th>Recovery pabrik</th><th>Biaya proses USD/t</th><th>Biaya jual USD/t</th>${w.eco.grade_basis === "volume_percent" ? "<th>Densitas produk</th>" : ""}<th></th></tr></thead><tbody>
-    ${w.products.map((p, n) => `<tr><td class="l"><input type="text" style="width:96px" data-on="wset" data-path="products.${n}.name" value="${esc(p.name)}"></td><td class="l">${sel(`products.${n}.grade_col`, numeric, p.grade_col, "pilih…")}</td>
-      <td>${num(`products.${n}.price`, p.price)}</td><td class="l">${sel(`products.${n}.price_unit`, ["t", "kg", "g", "oz", "lb"], p.price_unit, null)}</td>
-      <td>${num(`products.${n}.plant_recovery`, p.plant_recovery)}</td><td>${num(`products.${n}.processing_cost_per_tonne`, p.processing_cost_per_tonne)}</td><td>${num(`products.${n}.selling_cost_per_tonne`, p.selling_cost_per_tonne)}</td>
-      ${w.eco.grade_basis === "volume_percent" ? `<td>${num(`products.${n}.density`, p.density)}</td>` : ""}<td>${w.products.length > 1 ? `<a data-act="wDelProduct" data-n="${n}">hapus</a>` : ""}</td></tr>`).join("")}</tbody></table></div>
+    <div style="overflow:auto"><table class="t"><thead><tr><th class="l" id="up-col-name">Nama</th><th class="l" id="up-col-grade">Kolom kadar</th><th id="up-col-price">Harga</th><th class="l" id="up-col-unit">Satuan</th><th id="up-col-rec">Recovery pabrik</th><th id="up-col-proc">Biaya proses USD/t</th><th id="up-col-sell">Biaya jual USD/t</th>${w.eco.grade_basis === "volume_percent" ? '<th id="up-col-dens">Densitas produk</th>' : ""}<th></th></tr></thead><tbody>
+    ${w.products.map((p, n) => `<tr><td class="l"><input id="${esc(upId(`products.${n}.name`))}" type="text" style="width:96px" data-on="wset" data-path="products.${n}.name" aria-labelledby="up-col-name" value="${esc(p.name)}"></td><td class="l">${sel(`products.${n}.grade_col`, numeric, p.grade_col, "pilih…", 'aria-labelledby="up-col-grade"')}</td>
+      <td>${num(`products.${n}.price`, p.price, "", 'aria-labelledby="up-col-price"')}</td><td class="l">${sel(`products.${n}.price_unit`, ["t", "kg", "g", "oz", "lb"], p.price_unit, null, 'aria-labelledby="up-col-unit"')}</td>
+      <td>${num(`products.${n}.plant_recovery`, p.plant_recovery, "", 'aria-labelledby="up-col-rec"')}</td><td>${num(`products.${n}.processing_cost_per_tonne`, p.processing_cost_per_tonne, "", 'aria-labelledby="up-col-proc"')}</td><td>${num(`products.${n}.selling_cost_per_tonne`, p.selling_cost_per_tonne, "", 'aria-labelledby="up-col-sell"')}</td>
+      ${w.eco.grade_basis === "volume_percent" ? `<td>${num(`products.${n}.density`, p.density, "", 'aria-labelledby="up-col-dens"')}</td>` : ""}<td>${w.products.length > 1 ? `<a data-act="wDelProduct" data-n="${n}">hapus</a>` : ""}</td></tr>`).join("")}</tbody></table></div>
     <button class="btn" style="margin-top:8px" data-act="wAddProduct">+ Produk</button>
     <h3 style="margin:18px 0 8px;font-size:13px">Geoteknik, jadwal</h3>
     <div class="pgrid">${fld("Sudut lereng overall <span class='muted xs'>°</span>", num("slope_angle", w.slope_angle), "Ganti dengan angka studi geoteknik.")}

@@ -82,3 +82,14 @@ def test_all_23_views_and_canvas_strings_are_localized():
     assert "t(" in (STATIC / "js/design/three.js").read_text()
     assert 't("Pakai data Anda →")' in app
     assert "enValues" in (STATIC / "js/i18n.js").read_text()
+
+
+def test_unknown_density_warning_is_translated():
+    from types import SimpleNamespace
+
+    from pitopt.io.results import _warnings
+
+    cfg = SimpleNamespace(block_model=SimpleNamespace(density_known=False))
+    result = SimpleNamespace(design=None, closure={"closed": True}, pushback_candidates=None, nesting_violations=0)
+    (warning,) = _warnings(cfg, result, {"breakeven": None}, [])
+    assert warning["tag"] in DICT and warning["text"] in DICT

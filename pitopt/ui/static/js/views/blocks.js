@@ -8,7 +8,7 @@ import { t } from "../i18n.js";
 import { pageHead, empty } from "./common.js";
 
 const st = { meta: null, key: "", attr: null, axis: "z", index: 0, slice: null, busy: false, playing: null, err: null };
-const PALETTE = ["#2B4C8C", "#B36B00", "#1E6B48", "#8A3B6B", "#4A8FA8", "#A89B3B", "#7A4A00", "#6B7A3A", "#B3261E", "#56606C"];
+export const PALETTE = ["#2B4C8C", "#B36B00", "#1E6B48", "#8A3B6B", "#4A8FA8", "#A89B3B", "#7A4A00", "#6B7A3A", "#B3261E", "#56606C"];
 
 async function ensureMeta() {
   const key = `${S.project}/${S.scenario}`;

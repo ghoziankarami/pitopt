@@ -162,6 +162,8 @@ def _params(cfg: ProjectConfig) -> dict:
         raw["design"]["detail"]["ramp"].pop("multi_part", None)
     if raw.get("block_model", {}).get("downgrade_measured_to_probable") is False:
         raw["block_model"].pop("downgrade_measured_to_probable", None)
+    if raw.get("block_model", {}).get("density_known") is True:
+        raw["block_model"].pop("density_known", None)
     if raw.get("schedule", {}).get("lom_limit_periods") is None:
         raw["schedule"].pop("lom_limit_periods", None)
     eco_raw = raw.get("economics", {})
@@ -250,6 +252,10 @@ def _kpis(cfg: ProjectConfig, result, row: pd.Series) -> dict:
 def _warnings(cfg: ProjectConfig, result, kpis: dict, assumptions: list) -> list:
     """Banner items, three levels: blokir / peringatan / asumsi."""
     out = []
+    if not cfg.block_model.density_known:
+        out.append({"level": "peringatan", "tag": "DENSITAS BELUM DIKETAHUI", "link": "plan",
+                    "text": "Angka tonase batuan, bijih dan waste pada proyek ini adalah meter kubik (m³). "
+                            "Hanya tonase produk yang berupa massa."})
     if result.design:
         out.append({"level": "peringatan", "tag": "DESAIN BELUM DIREKONSILIASI", "link": "desain",
                     "text": "Jadwal dan NPV berbasis shell optimasi. Material desain bench belum dijadwalkan dan dihitung biayanya secara penuh."})

@@ -20,7 +20,7 @@ export function startRun(overrides = {}, suggestion = "") {
   modal("Simpan sebagai skenario baru",
     `<p class="small muted" style="margin:0">Parameter yang diubah tidak menimpa skenario asli. Beri nama skenario baru; hasil lama tetap ada untuk dibandingkan.</p>
      <div class="card" style="padding:10px 14px">${list}</div>
-     <div class="fld"><label>Nama skenario</label><input type="text" id="saveas" style="width:100%" value="${esc(suggestion)}"></div><div id="runerr" class="small bad"></div>`,
+     <div class="fld"><label for="saveas">Nama skenario</label><input type="text" id="saveas" style="width:100%" value="${esc(suggestion)}"></div><div id="runerr" class="small bad"></div>`,
     `<button class="btn primary" data-act="confirmRun" data-changed="1">Simpan &amp; jalankan</button>`);
   S.pendingOverrides = overrides;
 }

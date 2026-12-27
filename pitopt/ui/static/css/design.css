@@ -51,12 +51,13 @@ nav.side.rail .nav .no{width:auto;font-size:12px}
   nav.side.rail .nav .no{width:16px;font-size:11px}
   .dd .dd-two,.dd .dd-map{grid-template-columns:minmax(0,1fr)}
   .dd canvas.plan{height:320px !important}
-  .dd #d3d{height:380px !important}
+  .dd #d3d:not(.fs){height:420px !important}
 }
 @media (max-width:480px){
   .dd .ctl .slice{min-width:0;width:100%;flex:1 1 100%;flex-wrap:wrap}
   .dd .inset{position:static;margin-top:8px;border-radius:6px}
   .dd .inset canvas{width:100% !important;height:auto !important;max-height:180px}
   .dd canvas.plan{height:260px !important}
-  .dd #d3d{height:320px !important}
+  .dd #d3d:not(.fs){height:380px !important}
+  .dd #d3d:not(.fs) .s3d-legend{display:none}
 }

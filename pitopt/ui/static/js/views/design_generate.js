@@ -8,7 +8,7 @@ import { notify } from "../store.js";
 import { D, ensure, pill, running } from "../design/core.js";
 import { findingsBanner, gate, noDesign, notice, page, say, sessionOnlyBadge } from "../design/ui.js";
 import { paintPlan } from "../design/planview.js";
-import { draw } from "../design/three.js";
+import { detach, draw, viewer } from "../design/three.js";
 
 export function render() {
   ensure();
@@ -34,11 +34,11 @@ export function render() {
     <div class="card"><div class="navh" style="padding:0 0 8px">SEKTOR GEOTEKNIK</div>
       <div class="chips">${sectors.map((x, i) => `<button class="btn sm ${i === sel ? "on" : ""}" data-act="dSel" data-i="${i}">${esc(x.name)}</button>`).join("")}</div>
       ${s ? `<div class="note num small" style="margin:10px 0">H ${fmt(s.bench_height, 0)} m · β ${fmt(s.face_angle_deg, 0)}° · berm ${fmt(s.berm_width, 1)} m · IRA ${fmt(s.ira_deg, 1)}°</div>` : ""}
-      <div class="navh" style="padding:8px 0 6px">LAYER</div>${layer("shell", "Shell PitOpt")}${layer("bench", "Bench (crest + toe)")}${layer("ramp", "Ramp centerline")}${layer("sector", "Sektor")}${layer("blocks", "Block model (slice)")}
+      <div class="navh" style="padding:8px 0 6px">LAYER</div>${layer("shell", "Shell PitOpt")}${layer("topo", "Topografi")}${layer("face", "Permukaan bench")}${layer("bench", "Bench (crest + toe)")}${layer("ramp", "Ramp centerline")}${layer("sector", "Sektor")}${layer("blocks", "Block model (slice)")}
       <p class="xs muted" style="margin:10px 0 0">Skala vertikal selalu ditampilkan; penampang 1:1 tersedia di layar Penampang.</p></div>
     <div class="card" style="padding:0"><div class="row" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:8px 12px;flex-wrap:wrap"><h2>Viewer 3D</h2><span class="muted small">desain praktis</span><span class="grow"></span>
         <span class="xs muted">VERTICAL EXAGGERATION</span><span class="tabs" role="tablist">${[1, 2, 5].map((v) => `<button role="tab" aria-selected="${D.ve === v}" data-act="dVe" data-v="${v}" class="${D.ve === v ? "on" : ""}">${v}×</button>`).join("")}</span><span class="ve ${D.ve === 1 ? "one" : ""}">VE ${fmt(D.ve, 1)}×</span></div>
-      <div style="position:relative"><div id="d3d" style="height:600px"></div>
+      <div style="position:relative">${viewer()}
         ${D.layers.blocks && D.plan ? `<div class="inset"><div class="xs" style="padding:6px 8px 0"><b>Block model</b> · <span>slice RL</span> <span class="num">${fmt(D.plan.rl, 1)}</span></div><canvas id="dplan" style="width:220px;height:170px;display:block"></canvas></div>` : ""}
         ${busy ? `<div class="chip" style="position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:var(--panel)">Bench ${job.done || 0}${job.total ? ` dari ${job.total}` : ""} sudah tampil</div>` : ""}</div></div>
     <div class="card" style="padding:0"><div class="tabs" role="tablist" style="border:0;border-bottom:1px solid var(--line);border-radius:0;display:flex"><button role="tab" aria-selected="${D.tab === "param"}" class="${D.tab === "param" ? "on" : ""}" data-act="dTab" data-k="param" style="flex:1">Parameter</button><button role="tab" aria-selected="${D.tab === "val"}" class="${D.tab === "val" ? "on" : ""}" data-act="dTab" data-k="val" style="flex:1">Validasi ${nProblems ? `<span class="pill warn">${nProblems}</span>` : ""}</button></div>
@@ -61,7 +61,7 @@ function paramTab(s, osa, doc) {
 function valTab(doc) {
   if (!doc) return `<div class="empty">Belum ada hasil.</div>`;
   return `${doc.findings.map((f) => `<div class="row small" style="gap:8px;padding:7px 0;border-top:1px solid var(--line2);align-items:flex-start">${pill(f.status)}<span>${f.scope ? `<b>${esc(f.scope)}</b> — ` : ""}<span>${esc(say(f))}</span></span></div>`).join("")}
-    <a data-go="d-validasi" class="btn" style="display:block;text-align:center;margin-top:12px;text-decoration:none">Buka Validasi lengkap →</a>`;
+    <a data-go="d-validasi" class="btn" style="display:flex;width:100%;margin-top:12px">Buka Validasi lengkap →</a>`;
 }
 
 A.dTab = (el) => { D.tab = el.dataset.k; import("../store.js").then((m) => m.notify()); };
@@ -70,7 +70,8 @@ A.dSupportDismiss = () => { D.supportPrompt = false; notify(); };
 
 export function mount() {
   const el = document.getElementById("d3d");
-  if (el) draw(el).catch((e) => { el.innerHTML = `<div class="empty" style="margin:40px">${esc(e.message)}</div>`; });
+  if (el) draw(el).catch((e) => { const m = document.getElementById("d3-msg"); if (m) { m.hidden = false; m.textContent = t(e.message); } });
   const c = document.getElementById("dplan");
   if (c && D.plan) paintPlan(c, { plan: D.plan, result: D.result, layers: { blocks: true, shell: true }, mode: D.color || "kadar", showRamp: false });
 }
+export const unmount = detach;

@@ -43,14 +43,15 @@ export const notice = () => (D.notice ? `<div class="banners bad" style="margin-
 
 /** A parameter field. kind: num | int | text | select; path is relative to design.detail. */
 export function field({ label, path, unit = "", kind = "num", hint = "", options = [], min, max, step = "any", fallback, readonly = false, compact = false }) {
+  const id = "dd-" + String(path).replace(/[^a-zA-Z0-9_-]+/g, "-");
   const v = value(path) ?? fallback ?? "";
   const changed = path in D.draft ? " changed" : "";
   const src = D.state ? badge(path) : "";
   const assume = /asumsi/i.test(src) && !changed ? " assume" : "";
   const ctl = kind === "select"
-    ? `<select data-on="dParam" data-path="${path}" data-kind="text" ${readonly ? "disabled" : ""}>${options.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`
-    : `<div class="inp"><input type="${kind === "text" ? "text" : "number"}" ${kind === "text" ? "" : `step="${step}"`} ${min !== undefined ? `min="${min}"` : ""} ${max !== undefined ? `max="${max}"` : ""} value="${esc(v)}" data-on="dParam" data-path="${path}" data-kind="${kind}" ${readonly ? "readonly" : ""}>${unit ? `<span class="unit">${unit}</span>` : ""}</div>`;
-  return `<div class="fld${changed}${assume}"><label>${label} ${compact ? "" : src}</label>${ctl}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+    ? `<select id="${esc(id)}" data-on="dParam" data-path="${path}" data-kind="text" ${readonly ? "disabled" : ""}>${options.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`
+    : `<div class="inp"><input id="${esc(id)}" type="${kind === "text" ? "text" : "number"}" ${kind === "text" ? "" : `step="${step}"`} ${min !== undefined ? `min="${min}"` : ""} ${max !== undefined ? `max="${max}"` : ""} value="${esc(v)}" data-on="dParam" data-path="${path}" data-kind="${kind}" ${readonly ? "readonly" : ""}>${unit ? `<span class="unit">${unit}</span>` : ""}</div>`;
+  return `<div class="fld${changed}${assume}"><label for="${esc(id)}">${label} ${compact ? "" : src}</label>${ctl}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
 }
 
 A.dParam = (el) => {
@@ -157,7 +158,7 @@ A.dSaveAs = () => {
   if (isDemo()) return;
   const list = Object.entries(D.draft).map(([k, v]) => `<div class="row small"><span class="num grow">design.detail.${esc(k)}</span><span class="num">${esc(JSON.stringify(v))}</span></div>`).join("");
   modal("Simpan sebagai skenario baru", `<p class="small muted" style="margin:0">Parameter desain yang diubah tidak menimpa skenario asli. Beri nama skenario baru; skenario baru perlu dijalankan sekali (optimasi) sebelum desainnya bisa dibuat.</p>
-    <div class="card" style="padding:10px 14px">${list}</div><div class="fld"><label>Nama skenario</label><input type="text" id="dsaveas" style="width:100%" placeholder="mis. Desain v2"></div><div id="dsaveerr" class="small bad"></div>`,
+    <div class="card" style="padding:10px 14px">${list}</div><div class="fld"><label for="dsaveas">Nama skenario</label><input type="text" id="dsaveas" style="width:100%" placeholder="mis. Desain v2"></div><div id="dsaveerr" class="small bad"></div>`,
     `<button class="btn primary" data-act="dSaveConfirm">Simpan</button>`);
 };
 A.dSaveConfirm = async () => {

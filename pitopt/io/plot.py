@@ -16,7 +16,8 @@ import pandas as pd
 
 
 def write_review_plot(
-    xs: np.ndarray, ys: np.ndarray, grid_z: np.ndarray, report: pd.DataFrame, path: str, title: str
+    xs: np.ndarray, ys: np.ndarray, grid_z: np.ndarray, report: pd.DataFrame, path: str, title: str,
+    in_volume: bool = False,
 ) -> None:
     import matplotlib
 
@@ -36,22 +37,26 @@ def write_review_plot(
 
     ax2 = fig.add_subplot(122)
     rf = report["revenue_factor"]
-    ax2.bar(rf, report["ore_tonnes"] / 1e6, width=0.006, color="#c9a227", label="Ore Mt")
-    ax2.bar(rf, report["waste_tonnes"] / 1e6, width=0.006, bottom=report["ore_tonnes"] / 1e6, color="#9aa5b1", label="Waste Mt")
+    unit = "Mm3" if in_volume else "Mt"
+    ore = (report["ore_volume"] if in_volume else report["ore_tonnes"]) / 1e6
+    waste = (report["volume"] - report["ore_volume"] if in_volume else report["waste_tonnes"]) / 1e6
+    ax2.bar(rf, ore, width=0.006, color="#c9a227", label=f"Ore {unit}")
+    ax2.bar(rf, waste, width=0.006, bottom=ore, color="#9aa5b1", label=f"Waste {unit}")
     ax2.set_xlabel("Revenue factor")
-    ax2.set_ylabel("Tonnes (Mt)")
+    ax2.set_ylabel("In-situ volume (Mm3)" if in_volume else "Tonnes (Mt)")
 
+    quantity = "volume" if in_volume else "tonnes"
     ax3 = ax2.twinx()
     if "npv_best" in report:
         ax3.plot(rf, report["npv_best"] / 1e6, "o-", color="#1f77b4", label="NPV best case")
         ax3.plot(rf, report["npv_worst"] / 1e6, "s-", color="#d62728", label="NPV worst case")
         ax3.plot(rf, report["npv_average"] / 1e6, "--", color="#555555", label="NPV average")
         ax3.set_ylabel("Discounted NPV (millions)")
-        title = "Pit by pit — discounted NPV and tonnes"
+        title = f"Pit by pit — discounted NPV and {quantity}"
     else:
         ax3.plot(rf, report["value"] / 1e6, "o-", color="#1f77b4", label="Undiscounted value")
         ax3.set_ylabel("Value at planning price (millions)")
-        title = "Pit by pit — value and tonnes"
+        title = f"Pit by pit — value and {quantity}"
     if "final_pit" in report and report["final_pit"].any():
         chosen = float(rf[report["final_pit"]].iloc[0])
         ax3.axvline(chosen, color="#2a9d8f", linewidth=2, alpha=0.7)

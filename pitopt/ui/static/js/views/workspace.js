@@ -15,7 +15,7 @@ function projectCard(p) {
     <div class="row" style="gap:8px;align-items:flex-start">
       <div class="grow">
         <div style="font-weight:600;font-size:14px">${esc(p.title || p.id)}</div>
-        <div class="xs muted num" style="margin-top:2px">projects/${esc(p.id)} · ${p.scenarios.length} skenario (${ranCount} selesai)</div>
+        <div class="xs muted num" style="margin-top:2px"><span>projects/${esc(p.id)}</span> · <span>${p.scenarios.length} skenario (${ranCount} selesai)</span></div>
       </div>
       ${active ? `<span class="pill ok">Aktif</span>` : ""}
     </div>
