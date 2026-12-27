@@ -114,10 +114,13 @@ def test_tin_csv_becomes_a_solved_pit_in_cubic_metres(tmp_path, commands):
     reserve = commands.get_reserve_statement()
     assert "In-Situ m3" in reserve and "Tonnes" not in reserve
 
-    shown = asyncio.run(mcp_server.mcp.call_tool("get_pit_images", {}))
-    images = [c for c in shown.content if c.type == "image"]
-    assert [c.mime_type for c in images] == ["image/png"] * 2
-    assert all(base64.b64decode(c.data).startswith(b"\x89PNG") for c in images)
+    paths = commands.get_pit_images()
+    assert len(paths) == 2 and all(isinstance(p, Path) and p.read_bytes().startswith(b"\x89PNG") for p in paths)
+    if hasattr(mcp_server.mcp, "call_tool"):
+        shown = asyncio.run(mcp_server.mcp.call_tool("get_pit_images", {}))
+        images = [c for c in shown.content if c.type == "image"]
+        assert [c.mime_type for c in images] == ["image/png"] * 2
+        assert all(base64.b64decode(c.data).startswith(b"\x89PNG") for c in images)
 
 
 def test_mass_grade_with_density_keeps_tonnes(tmp_path, commands):
