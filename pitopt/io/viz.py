@@ -55,8 +55,20 @@ def pushback_columns(blocks: pd.DataFrame) -> pd.DataFrame:
     view of the pushback sequence shows."""
     pit = blocks[blocks["pushback"] > 0]
     return pit.groupby(["gi", "gj"], as_index=False).agg(
-        x=("x", "first"), y=("y", "first"), pushback=("pushback", "min"), floor=("z", "min")
+        x=("x", "first"), y=("y", "first"), dx=("dx", "first"), dy=("dy", "first"), pushback=("pushback", "min"), floor=("z", "min")
     )
+
+
+def _tiles(ax, x, y, width, height, **style):
+    """Blocks drawn at their real size, so a coarse model fills the figure and a fine one does not overlap."""
+    from matplotlib.collections import PolyCollection
+
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    w, h = np.asarray(width, dtype=float) / 2, np.asarray(height, dtype=float) / 2
+    corners = np.stack([np.column_stack([x + sx * w, y + sy * h]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], axis=1)
+    tiles = ax.add_collection(PolyCollection(corners, linewidths=0.2, edgecolors="white", **style))
+    ax.autoscale_view()
+    return tiles
 
 
 def _plain_axis(axis) -> None:
@@ -118,7 +130,7 @@ def render_plan(
     norm = BoundaryNorm(np.arange(0.5, n + 1.5), n)
 
     fig, ax = plt.subplots(figsize=(9, 10))
-    sc = ax.scatter(columns["x"], columns["y"], c=columns[value_column], cmap=cmap, norm=norm, s=6, marker="s", linewidths=0)
+    sc = _tiles(ax, columns["x"], columns["y"], columns["dx"], columns["dy"], array=columns[value_column].to_numpy(float), cmap=cmap, norm=norm)
     step = max(1, int(np.ceil(n / 12)))
     ticks = list(range(1, n + 1, step))
     bar = fig.colorbar(sc, ax=ax, ticks=ticks, shrink=0.7)
@@ -139,7 +151,9 @@ def render_plan(
 def period_columns(blocks: pd.DataFrame) -> pd.DataFrame:
     """Per x/y column, the period in which mining first reaches it."""
     mined = blocks[blocks["period"] > 0]
-    return mined.groupby(["gi", "gj"], as_index=False).agg(x=("x", "first"), y=("y", "first"), period=("period", "min"))
+    return mined.groupby(["gi", "gj"], as_index=False).agg(
+        x=("x", "first"), y=("y", "first"), dx=("dx", "first"), dy=("dy", "first"), period=("period", "min")
+    )
 
 
 def render_pushback_section(blocks: pd.DataFrame, path: str, title: str) -> None:
@@ -160,15 +174,16 @@ def render_pushback_section(blocks: pd.DataFrame, path: str, title: str) -> None
 
     fig, axes = plt.subplots(2, 1, figsize=(14, 7.5), gridspec_kw={"height_ratios": [1, 3]})
     for ax, scale in zip(axes, (1.0, ve)):
-        ax.scatter(left["y"], left["z"], s=4, c="#d0d0d0", marker="s", linewidths=0, label="not mined")
-        sc = ax.scatter(mined["y"], mined["z"], s=4, c=mined["pushback"], cmap="viridis", vmin=1, vmax=max(last, 2), marker="s", linewidths=0)
+        _tiles(ax, left["y"], left["z"], left["dy"], left["dz"], facecolors="#d0d0d0")
+        sc = _tiles(ax, mined["y"], mined["z"], mined["dy"], mined["dz"], array=mined["pushback"].to_numpy(float), cmap="viridis",
+                    clim=(1, max(last, 2)))
         ax.set_aspect(scale)
         ax.set_ylabel("RL")
         _plain_axis(ax.xaxis)
         ax.set_title(f"Section E {float(section['x'].iloc[0]):,.0f} — " + ("true scale" if scale == 1.0 else f"vertical exaggeration {scale:.0f}x"))
     axes[-1].set_xlabel("Northing")
-    fig.colorbar(sc, ax=axes, shrink=0.8, label="Pushback")
-    fig.suptitle(f"{title} — pushbacks in section")
+    fig.colorbar(sc, ax=axes, shrink=0.8, label="Pushback", ticks=range(1, last + 1, max(1, int(np.ceil(last / 12)))))
+    fig.suptitle(f"{title} — pushbacks in section (grey: not mined)")
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

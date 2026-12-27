@@ -523,6 +523,25 @@ class App:
                 "cells": [None if np.isnan(v) else round(float(v), 4) for v in grid.ravel()],
                 "count": int(len(part))}
 
+    def blocks3d(self, project: str, scenario: str, attr: str) -> dict:
+        """Every block as grid indices plus one attribute, for the 3D Studio's block layer."""
+        import pandas as pd
+
+        df = self.block_table(project, scenario)
+        meta = self.block_meta(project, scenario)
+        if attr not in {a["key"] for a in meta["attrs"]}:
+            raise ValueError(f"atribut tidak ada: {attr}")
+        values = df[attr]
+        if values.dtype == bool:
+            values = values.astype(int)
+        elif not pd.api.types.is_numeric_dtype(values):
+            codes = {v: n for n, v in enumerate(sorted(values.astype(str).unique()))}
+            values = values.astype(str).map(codes)
+        v = values.to_numpy(dtype=float)
+        return {"attr": attr, "cell": (df["ix"] + meta["nx"] * (df["iy"] + meta["ny"] * df["iz"])).astype(int).tolist(),
+                "in_pit": df["in_pit"].astype(int).tolist(),
+                "values": [round(x, 4) if ok else None for x, ok in zip(v.tolist(), np.isfinite(v).tolist())]}
+
     # ── bring your own data ──
     def create_project(self, spec: dict) -> dict:
         from ..config import ProjectConfig
@@ -697,7 +716,7 @@ def make_handler(app: App):
             self.send_header("Content-Length", str(size))
             if download:
                 self.send_header("Content-Disposition", f'attachment; filename="{download}"')
-            elif path.name == "plotly.min.js" or path.suffix in (".woff2", ".webp"):
+            elif path.name in ("plotly.min.js", "three.min.js") or path.suffix in (".woff2", ".webp"):
                 self.send_header("Cache-Control", "public, max-age=604800")  # large, versioned-by-release assets
             elif path.suffix in (".css", ".js", ".html"):
                 self.send_header("Cache-Control", "no-cache")
@@ -941,6 +960,8 @@ def make_handler(app: App):
                     return self._json(app.block_meta(q["project"], q["scenario"]))
                 if url.path == "/api/blockslice":
                     return self._json(app.block_slice(q["project"], q["scenario"], q["axis"], int(q["index"]), q["attr"]))
+                if url.path == "/api/blocks3d":
+                    return self._json(app.blocks3d(q["project"], q["scenario"], q["attr"]))
                 if url.path == "/api/delete-preview":
                     return self._json(app.delete_preview(q["project"], q.get("scenario") or None))
                 if url.path == "/api/uniques":

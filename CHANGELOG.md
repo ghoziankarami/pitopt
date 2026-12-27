@@ -6,6 +6,18 @@ Notable changes to PitOpt. The format follows
 
 ## [Unreleased]
 
+### Added
+- `GET /api/blocks3d`: block indices plus one attribute, for the block-model layer.
+- MCP tool `create_project_from_geosuite_csv`: a GeoSuite Resource CSV becomes a loaded project without editing YAML. Missing prices, costs, recoveries, slope, capacity, discount rate or density are returned as questions, never filled in.
+- MCP tool `get_pit_images`: pushback section and plan as PNG images in the chat.
+- `block_model.density_known: false` for kg/m3 and g/m3 grades with costs per m3. No rock density is needed and no rock tonnage is given.
+
+### Changed
+- **3D Studio on `#/3d`:** the 3D view now runs on Three.js with the layer tree, slices, section corridor, plan view, labels, legend, camera presets, PNG capture and full screen of the GeoSuite 3D Studio. Layers: topography, final pit, pushbacks, end-of-period surfaces and, new in 3D, the block model coloured by any attribute. The two-point 1:1 section below it is unchanged. The quick-estimate preview and the HTML export still use Plotly.
+- **Detailed-design viewer on `#/d-generate`:** uses the same 3D Studio engine. Bench faces and berms are drawn as solid surfaces, the ramp at its design width, with an optional topography layer, camera presets, hover coordinates, PNG capture and full screen. Benches still stream in while the design is computed.
+- Runs with kg/m3 or g/m3 grades report rock, ore, waste and strip ratio in m3 in the console report, review plot and MCP answers.
+- Section and plan figures draw blocks at their real size instead of as small dots.
+
 ## [1.2.0] - 2026-12-18
 
 - Return PNG charts and explicitly confirmed PDF reports through desktop MCP.

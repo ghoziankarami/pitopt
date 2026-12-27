@@ -74,10 +74,18 @@ class BlockModelConfig:
     dy: float = 10.0
     dz: float = 10.0
     density: float = 2.7
+    # False = rock density was never measured or supplied. Only valid where nothing depends on it
+    # (kg/m3 or g/m3 grades, costs and capacity per m3). The engine then weighs one m3 as 1, so every
+    # rock "tonne" it carries is a cubic metre; reports must say m3.
+    density_known: bool = True
     include_classes: list = field(default_factory=list)   # empty = keep all
     ore_domains: list = field(default_factory=list)       # empty = any domain may be ore
     unestimated_action: str = "reject"                    # "reject" | "drop" | "zero_waste"
     downgrade_measured_to_probable: bool = False          # CP option: report Measured as Probable when modifying factors warrant
+
+    def __post_init__(self) -> None:
+        if not self.density_known:
+            self.density = 1.0
 
 
 @dataclass
@@ -168,6 +176,11 @@ class EconomicsConfig:
 
     def __post_init__(self) -> None:
         self.products = [ProductConfig(**p) if isinstance(p, dict) else p for p in self.products]
+
+
+def reports_in_volume(econ: EconomicsConfig) -> bool:
+    """True when every grade is a mass per cubic metre: material is then reported in m3, not rock tonnes."""
+    return all((p.grade_basis or econ.grade_basis) in VOLUMETRIC_MASS_BASES for p in econ.products)
 
 
 @dataclass
@@ -449,6 +462,18 @@ class ProjectConfig:
         for dom, cost in (e.domain_processing_cost_per_tonne or {}).items():
             if float(cost) < 0:
                 raise ValueError(f"economics.domain_processing_cost_per_tonne[{dom!r}] must be >= 0")
+
+        if not self.block_model.density_known:
+            per_tonne = [k for k in ("mining_cost_per_tonne", "mining_cost_increment_per_m", "rehabilitation_cost_per_tonne",
+                                     "processing_cost_per_tonne") if getattr(e, k)]
+            if e.domain_processing_cost_per_tonne:
+                per_tonne.append("domain_processing_cost_per_tonne")
+            if self.block_model.density_col or not reports_in_volume(e):
+                raise ValueError("block_model.density_known: false is only for kg/m3 or g/m3 grades without a density column")
+            if per_tonne:
+                raise ValueError(f"economics.{per_tonne[0]} is charged per rock tonne, so the rock density (t/m3) is required")
+            if self.schedule.enabled and self.schedule.ore_capacity and self.schedule.basis != "volume":
+                raise ValueError("schedule.basis must be 'volume' when the rock density is not known")
 
         for p in e.products:
             p_basis = p.grade_basis or e.grade_basis

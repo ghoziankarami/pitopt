@@ -191,7 +191,7 @@ def test_demo_mode_locks_local_only_controls_with_zero_403_and_clean_en(browser,
         pg.wait_for_selector(".pagehead button[data-act='dGenerate']")
         assert "Session only — not saved" in pg.inner_text("main")
         pg.click(".pagehead button[data-act='dGenerate']")
-        pg.wait_for_selector("#d3d.js-plotly-plot canvas", timeout=60000)
+        pg.wait_for_selector("#d3d canvas.s3d-canvas", timeout=60000)
 
         pg.evaluate("location.hash = '#/d-ekspor'")
         pg.wait_for_selector("main button[data-locked-act='dExport']")

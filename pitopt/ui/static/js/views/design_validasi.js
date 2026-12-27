@@ -28,7 +28,7 @@ export function render() {
   const gains = Object.entries(r.gained), lost = r.left_behind;
   const totalAbs = gains.reduce((a, [, t]) => a + Math.abs(t.value), 0) || 1;
   return page("Validasi & Rekonsiliasi", "Setiap kriteria dihitung dari geometri hasil generate, bukan dari parameter input, dan dihitung ulang tiap perubahan.",
-    `<a class="btn" data-go="d-generate" style="text-decoration:none;line-height:34px">Kembali ke Generate</a><button class="btn primary" data-go="d-ekspor">Lanjut: Ekspor →</button>`, `
+    `<a class="btn" data-go="d-generate">Kembali ke Generate</a><button class="btn primary" data-go="d-ekspor">Lanjut: Ekspor →</button>`, `
   ${notice()}
   ${findingsBanner(doc, { limit: 8 })}
   <div class="dd-two" style="margin-bottom:16px">

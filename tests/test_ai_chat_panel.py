@@ -697,7 +697,7 @@ def test_ai_chat_e2e_security_csp_commands_and_ui(browser, app_site, mock_ai_ser
         page.wait_for_selector(".pagehead button[data-act='dGenerate']", timeout=30000)
         page.evaluate("window.__pitopt.A.dGenerate()")
         page.wait_for_selector(".pagehead button[data-act='dGenerate']:has-text('Regenerate design')", timeout=45000)
-        page.wait_for_selector("#d3d.js-plotly-plot canvas", timeout=45000)
+        page.wait_for_selector("#d3d canvas.s3d-canvas", timeout=45000)
         design_res = page.evaluate("() => window.PitOptCommands.run('design.status', {})")
         assert design_res["ok"] is True
         assert design_res["data"]["available"] is True

@@ -22,8 +22,12 @@ export function render() {
   const when = new Date(m.run_at).toLocaleString(locale(), { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const file = (suffix) => s.files.find((f) => f.name.endsWith(suffix));
   const shellDxf = file("_pit_shell.dxf"), faceDxf = file("_pit_face_position.dxf");
-  const row = (checked, disabled, name, sub, fname, size, tag) => `<tr class="${disabled ? "dim" : ""}"><td class="l"><input type="radio" name="perm" ${checked ? "checked" : ""} disabled> <b>${name}</b><div class="xs muted">${sub}</div></td>
+  let rowIdx = 0;
+  const row = (checked, disabled, name, sub, fname, size, tag) => {
+    const id = `dsrc-perm-${rowIdx++}`;
+    return `<tr class="${disabled ? "dim" : ""}"><td class="l"><label for="${id}" style="display:inline-flex;align-items:center;gap:6px;cursor:default"><input id="${id}" type="radio" name="perm" ${checked ? "checked" : ""} disabled> <b>${name}</b></label><div class="xs muted">${sub}</div></td>
     <td class="l num small">${fname}</td><td class="num">${size}</td><td class="l">${tag}</td></tr>`;
+  };
   const sector = s.sectors?.[0];
   const asum = s.assumptions.length;
   return page("Sumber shell", "Ambil hasil optimasi PitOpt sebagai titik awal desain detail (bench, sektor, ramp) — shell dibaca read-only.", "", `

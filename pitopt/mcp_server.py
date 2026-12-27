@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from pathlib import Path
 
 try:
     from mcp.server.mcpserver import MCPServer
@@ -58,15 +59,16 @@ except ImportError:
                     "Install with: pip install -e '.[mcp]'"
                 )
 
-from .config import ProjectConfig
+from .config import ProjectConfig, reports_in_volume
 from .core.economics import breakeven_cutoff_grades, marginal_cutoff_grades
 from .core.limits import check_solver_memory
 from .core.precedence import auto_bench_levels, cone_offsets
 from .core.reblock import ReblockSpec, reblock, write_outputs
 from .core.reserves import reconciliation_frame, reserve_statement_frame
+from .geosuite_handoff import create_project
 from .io.blockmodel import load_block_model, parse_csv_comment_metadata
 from .io.console import format_report, summarise_pit
-from .pipeline import PitResult, clip_to_surface, load_elevation, run
+from .pipeline import DENSITY_UNKNOWN_NOTE, PitResult, clip_to_surface, load_elevation, run
 from .provenance import fingerprint
 from .ui.design_service import build_design
 
@@ -235,7 +237,18 @@ class PitOptCommands:
             )
         if result.nesting_violations:
             lines.append(f"\nWARNING: {result.nesting_violations} block(s) broke shell nesting — check numerics.")
+        if not self.session.config.block_model.density_known:
+            lines.append(f"\nWARNING: {DENSITY_UNKNOWN_NOTE}")
         return "\n".join(lines)
+
+    def get_pit_images(self) -> list:
+        """Section and plan of the solved pit: PNG paths, or one sentence that says why there are none."""
+        if self.session.result is None:
+            return ["No pit solved yet — call run_pit_optimization first."]
+        figures = {label: path for label, path in self.session.result.outputs.items() if label.startswith("figure:")}
+        images = [Path(path) for kind in ("_pushback_section", "_pushback_plan")
+                  for label, path in figures.items() if label.endswith(kind)]
+        return images or ["This run wrote no section or plan. The pit may be empty, or figure output is off in the project."]
 
     def get_pit_report(self) -> str:
         """Return the pit-by-pit table from the most recent run."""
@@ -251,18 +264,17 @@ class PitOptCommands:
         blocks = self.session.result.blocks
         pit = blocks[blocks["in_pit"]]
         is_ore = pit["destination"] == 1
+        in_volume = self.session.config is not None and reports_in_volume(self.session.config.economics)
+        ore, waste, unit = ("volume", "volume", "m3") if in_volume else ("ore_tonnes", "rock_tonnes", "tonnes")
         summary = (
-            pit.assign(
-                ore_t=pit["ore_tonnes"].where(is_ore, 0.0),
-                waste_t=pit["rock_tonnes"].where(~is_ore, 0.0),
-            )
+            pit.assign(ore=pit[ore].where(is_ore, 0.0), waste=pit[waste].where(~is_ore, 0.0))
             .groupby("bench")
-            .agg(
-                blocks=("value", "size"),
-                ore_tonnes=("ore_t", "sum"),
-                waste_tonnes=("waste_t", "sum"),
-                value=("value", "sum"),
-            )
+            .agg(**{
+                "blocks": ("value", "size"),
+                f"ore_{unit}": ("ore", "sum"),
+                f"waste_{unit}": ("waste", "sum"),
+                "value": ("value", "sum"),
+            })
             .sort_index(ascending=False)
         )
         return summary.to_string()
@@ -445,6 +457,10 @@ class PitOptCommands:
         econ = self.session.config.economics
         rsv_df = reserve_statement_frame(stmt, econ)
         rec_df = reconciliation_frame(stmt, econ)
+        if not self.session.config.block_model.density_known:
+            # one m3 weighs 1 here, so these columns already hold cubic metres
+            rsv_df = rsv_df.rename(columns=lambda c: c.replace("Tonnes", "m3"))
+            rec_df = rec_df.rename(columns=lambda c: c.replace("Tonnes", "m3"))
         lines = [
             f"Mineral Reserve Statement for '{self.session.config.name}':",
             rsv_df.to_string(index=False),
@@ -480,6 +496,15 @@ class PitOptCommands:
         if info.get("warnings"):
             lines.append("  Warnings: " + "; ".join(info["warnings"]))
         return "\n".join(lines)
+
+    def create_project_from_geosuite_csv(self, csv_path: str, project_name: str, **answers) -> str:
+        """Make a project from a GeoSuite Resource CSV and load it, or say what is still missing."""
+        try:
+            path, summary = create_project(csv_path, project_name, **answers)
+        except (ValueError, OSError) as exc:
+            return f"Project not created. {exc}"
+        self.load_project(str(path))
+        return summary
 
 
 commands = PitOptCommands()
@@ -647,6 +672,80 @@ def get_reserve_statement() -> str:
 def import_geosuite_resource_csv(csv_path: str, project_name: str, surface_path: str | None = None) -> str:
     """Inspect a GeoSuite Resource CSV export (including # CRS: metadata) for PitOpt handoff."""
     return commands.import_geosuite_resource_csv(csv_path, project_name, surface_path=surface_path)
+
+
+@mcp.tool()
+def create_project_from_geosuite_csv(
+    csv_path: str,
+    project_name: str,
+    projects_dir: str | None = None,
+    surface_path: str | None = None,
+    product_name: str | None = None,
+    grade_col: str | None = None,
+    grade_unit: str | None = None,
+    price: float | None = None,
+    price_unit: str | None = None,
+    currency: str | None = None,
+    cost_basis: str | None = None,
+    mining_cost: float | None = None,
+    processing_cost: float | None = None,
+    rehabilitation_cost: float | None = None,
+    selling_cost: float | None = None,
+    royalty_rate: float | None = None,
+    mining_recovery: float | None = None,
+    dilution: float | None = None,
+    plant_recovery: float | None = None,
+    density: float | None = None,
+    overall_slope_deg: float | None = None,
+    ore_capacity: float | None = None,
+    periods: int | None = None,
+    discount_rate: float | None = None,
+    unestimated_action: str | None = None,
+) -> str:
+    """Make a PitOpt project from a GeoSuite Resource CSV and load it, ready for run_pit_optimization.
+
+    Call it first with only csv_path and project_name: it writes nothing and returns the list of values the
+    user must supply. Ask the user for them. Never fill in a price, cost, recovery, slope, capacity, discount
+    rate or density yourself. The audit export format is best, because it carries the volume inside the solid.
+    Grades in kg/m3 or g/m3 use costs per m3 and need no density. Fractions are 0-1. Afterwards read every
+    assumption in the summary to the user."""
+    return commands.create_project_from_geosuite_csv(
+        csv_path,
+        project_name,
+        projects_dir=projects_dir,
+        surface_path=surface_path,
+        product_name=product_name,
+        grade_col=grade_col,
+        grade_unit=grade_unit,
+        price=price,
+        price_unit=price_unit,
+        currency=currency,
+        cost_basis=cost_basis,
+        mining_cost=mining_cost,
+        processing_cost=processing_cost,
+        rehabilitation_cost=rehabilitation_cost,
+        selling_cost=selling_cost,
+        royalty_rate=royalty_rate,
+        mining_recovery=mining_recovery,
+        dilution=dilution,
+        plant_recovery=plant_recovery,
+        density=density,
+        overall_slope_deg=overall_slope_deg,
+        ore_capacity=ore_capacity,
+        periods=periods,
+        discount_rate=discount_rate,
+        unestimated_action=unestimated_action,
+    )
+
+
+@mcp.tool()
+def get_pit_images():
+    """Show the solved pit as PNG images in the chat: pushbacks in section and in plan view."""
+    try:
+        from mcp.server.mcpserver import Image
+    except ImportError:
+        from mcp.server.fastmcp import Image
+    return [Image(path=item) if isinstance(item, Path) else item for item in commands.get_pit_images()]
 
 
 def main() -> int:

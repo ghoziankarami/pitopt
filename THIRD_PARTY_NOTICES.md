@@ -33,6 +33,13 @@ not replace the licenses of dependencies, fonts or benchmark data.
 - Generated tin/porphyry fixtures were authored for PitOpt; they represent
   synthetic deposits, not customer resource models.
 
+## Vendored JavaScript
+
+- Three.js r149 (`pitopt/ui/static/vendor/three.min.js`, unmodified release build):
+  MIT, Copyright 2010-2023 Three.js Authors. SHA-256
+  `8a5f7249903b54d30f79f708699d2fed2d6a1d0741a4cd41377d1f01bb5a2271`.
+  The licence notice in the file header must remain intact.
+
 ## Installed dependencies (not vendored)
 
 NetworkX: BSD-3-Clause; NumPy/SciPy/pandas: BSD-style licenses; PyYAML,

@@ -142,6 +142,41 @@ def test_the_pit_by_pit_table_lists_every_shell(browser, site, project):
         pg.close()
 
 
+def test_the_3d_studio_draws_layers_blocks_and_a_section(browser, site):
+    url, root = site
+    app = App(root)
+    df = app.block_table("example_tin", "project")
+    meta = app.block_meta("example_tin", "project")
+    key = next(a["key"] for a in meta["attrs"] if a["type"] == "numeric")
+    got = app.blocks3d("example_tin", "project", key)
+    assert len(got["cell"]) == len(got["values"]) == len(got["in_pit"]) == len(df) == len(set(got["cell"]))
+    assert 0 <= min(got["cell"]) and max(got["cell"]) < meta["nx"] * meta["ny"] * meta["nz"]
+    with pytest.raises(ValueError):
+        app.blocks3d("example_tin", "project", "no_such_attribute")
+
+    pg = open_project(browser, url, "example_tin")
+    try:
+        pg.evaluate("location.hash = '#/3d'")
+        pg.wait_for_selector("#s3-stage")
+        if not pg.evaluate("import('/static/js/studio3d.js').then((m) => m.hasWebGL())"):
+            pytest.skip("no WebGL in this browser")
+        pg.wait_for_selector("#s3-msg", state="hidden")
+        pg.check("#s3on-blk")
+        pg.wait_for_function("document.querySelector('[data-layer=blk] .s3d-lmeta').textContent !== ''")
+        assert number(pg.inner_text("[data-layer=blk] .s3d-lmeta")) == sum(
+            p and v is not None for p, v in zip(got["in_pit"], got["values"]))
+        pg.click("#s3gone-surf")
+        assert not pg.query_selector("[data-layer=surf]")
+        pg.click("#s3back-surf")
+        assert pg.is_checked("#s3on-surf")
+        pg.click("#s3b-section")
+        pg.wait_for_selector(".s3d-stage.flat .s3d-rx")
+        assert "Az 90°" in pg.inner_text("#s3-hud")
+        assert not pg.problems, pg.problems
+    finally:
+        pg.close()
+
+
 def test_quick_pit_estimation_one_screen_flow(browser, tmp_path):
     """1-screen Quick Pit Estimation: sample/CSV -> instant pre-validation & RAM -> run -> KPI & 3D preview."""
     src = ROOT / "projects" / "example_tin"
@@ -233,7 +268,7 @@ def test_all_23_screens_switch_id_en_cleanly_without_leaked_strings(browser, sit
         pg.evaluate("location.hash = '#/d-generate'")
         pg.wait_for_selector(".pagehead button[data-act='dGenerate']")
         pg.click(".pagehead button[data-act='dGenerate']")
-        pg.wait_for_selector("#d3d.js-plotly-plot canvas", timeout=60000)
+        pg.wait_for_selector("#d3d canvas.s3d-canvas", timeout=60000)
         pg.wait_for_timeout(400)
 
         for screen in all_23:
@@ -333,7 +368,7 @@ def test_responsive_viewports_no_horizontal_overflow(browser, site, width, heigh
         pg.evaluate("location.hash = '#/d-generate'")
         pg.wait_for_selector(".pagehead button[data-act='dGenerate']")
         pg.click(".pagehead button[data-act='dGenerate']")
-        pg.wait_for_selector("#d3d.js-plotly-plot canvas", timeout=60000)
+        pg.wait_for_selector("#d3d canvas.s3d-canvas", timeout=60000)
         pg.wait_for_timeout(400)
 
         for screen in ALL_23_SCREENS:

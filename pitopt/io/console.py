@@ -19,22 +19,32 @@ from __future__ import annotations
 
 import pandas as pd
 
-from ..config import EconomicsConfig
+from ..config import EconomicsConfig, reports_in_volume
+
+
+def material_columns(row, econ: EconomicsConfig) -> tuple[str, float, float, float, float]:
+    """Unit, then total, ore and waste (in that unit) and the strip ratio. Grades per m3 give in-situ m3."""
+    if reports_in_volume(econ):
+        waste = row.volume - row.ore_volume
+        return "m3", row.volume, row.ore_volume, waste, waste / row.ore_volume if row.ore_volume > 0 else float("nan")
+    return "t", row.rock_tonnes, row.ore_tonnes, row.waste_tonnes, row.strip_ratio
 
 
 def format_report(report: pd.DataFrame, econ: EconomicsConfig) -> str:
     product_names = [p.name for p in econ.products]
 
-    header = f"{'RF':>5} {'Blocks':>9} {'Rock Mt':>9} {'Ore Mt':>8} {'Waste Mt':>9} {'SR':>6}"
+    m = "Mm3" if reports_in_volume(econ) else "Mt"
+    header = f"{'RF':>5} {'Blocks':>9} {'Rock ' + m:>9} {'Ore ' + m:>8} {'Waste ' + m:>9} {'SR':>6}"
     for name in product_names:
         header += f" {name[:9] + ' t':>13}"
     header += f" {'Value':>16}"
 
     lines = [header, "-" * len(header)]
     for _, r in report.iterrows():
+        _, rock, ore, waste, strip = material_columns(r, econ)
         line = (
-            f"{r.revenue_factor:>5.2f} {int(r.blocks):>9,} {r.rock_tonnes / 1e6:>9.2f} "
-            f"{r.ore_tonnes / 1e6:>8.2f} {r.waste_tonnes / 1e6:>9.2f} {r.strip_ratio:>6.2f}"
+            f"{r.revenue_factor:>5.2f} {int(r.blocks):>9,} {rock / 1e6:>9.2f} "
+            f"{ore / 1e6:>8.2f} {waste / 1e6:>9.2f} {strip:>6.2f}"
         )
         for name in product_names:
             line += f" {r[f'{name}_tonnes']:>13,.0f}"
@@ -42,6 +52,8 @@ def format_report(report: pd.DataFrame, econ: EconomicsConfig) -> str:
         lines.append(line)
 
     lines.append("")
+    if reports_in_volume(econ):
+        lines.append("Material is in-situ million m3, not rock tonnes. Product is tonnes of the priced mineral.")
     lines.append("Tonnes, product and value are quoted at the planning price for every shell.")
     return "\n".join(lines)
 
@@ -57,14 +69,21 @@ def summarise_pit(report: pd.DataFrame, depth: dict, econ: EconomicsConfig) -> s
         row = at_one.iloc[0] if len(at_one) else report.loc[report["value"].idxmax()]
         label = f"Ultimate pit (RF {row.revenue_factor:.2f})"
 
-    lines = [
-        label,
-        f"  Undiscounted value : {row.value:,.0f}",
-        f"  Total volume       : {row.volume / 1e6:,.2f} Mm3",
-        f"  Rock mined         : {row.rock_tonnes / 1e6:,.2f} Mt",
-        f"  Plant feed         : {row.ore_tonnes / 1e6:,.2f} Mt ({row.ore_volume / 1e6:,.2f} Mm3)",
-        f"  Waste              : {row.waste_tonnes / 1e6:,.2f} Mt (strip ratio {row.strip_ratio:.2f})",
-    ]
+    lines = [label, f"  Undiscounted value : {row.value:,.0f}"]
+    if reports_in_volume(econ):
+        _, rock, ore, waste, strip = material_columns(row, econ)
+        lines += [
+            f"  Total volume       : {rock:,.0f} m3",
+            f"  Ore, in situ       : {ore:,.0f} m3",
+            f"  Waste              : {waste:,.0f} m3 (strip ratio {strip:.2f} m3/m3)",
+        ]
+    else:
+        lines += [
+            f"  Total volume       : {row.volume / 1e6:,.2f} Mm3",
+            f"  Rock mined         : {row.rock_tonnes / 1e6:,.2f} Mt",
+            f"  Plant feed         : {row.ore_tonnes / 1e6:,.2f} Mt ({row.ore_volume / 1e6:,.2f} Mm3)",
+            f"  Waste              : {row.waste_tonnes / 1e6:,.2f} Mt (strip ratio {row.strip_ratio:.2f})",
+        ]
     for product in econ.products:
         lines.append(f"  {product.name:<18} : {row[f'{product.name}_tonnes']:,.0f} t")
     lines += [

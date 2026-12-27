@@ -63,12 +63,12 @@ select{max-width:340px}
 header.top .field{min-width:0}
 header.top select{min-width:0;max-width:260px;text-overflow:ellipsis}
 .runinfo{white-space:nowrap;font-size:11px;color:var(--muted);text-align:right;line-height:1.5}
-.btn{font-size:13px;font-weight:500;color:var(--text);background:var(--panel);border:1px solid var(--input);border-radius:4px;height:36px;padding:0 14px;cursor:pointer;white-space:nowrap}
-.btn:hover{background:var(--hover)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:500;line-height:1;color:var(--text);background:var(--panel);border:1px solid var(--input);border-radius:4px;height:36px;padding:0 14px;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--hover);color:var(--text);text-decoration:none}
 .btn.sm{height:28px;padding:0 10px;font-size:12px}
 .btn.primary{color:var(--on-accent);background:var(--accent);border-color:var(--accent)}
 [data-theme=dark] .btn.primary{color:var(--on-accent)}
-.btn.primary:hover{background:var(--accent-d)}
+.btn.primary:hover{background:var(--accent-d);color:var(--on-accent);text-decoration:none}
 .btn.danger{color:var(--bad);border-color:var(--bad-line)}
 .btn[disabled]{color:var(--faint);background:var(--panel2);cursor:not-allowed;opacity:.7}
 .btn.demo-locked,.btn.primary.demo-locked{color:var(--muted);background:var(--panel2);border-color:var(--line);opacity:1;cursor:not-allowed}
@@ -165,7 +165,8 @@ table.t td.best{color:var(--good)} table.t td.worst{color:var(--bad)} table.t td
 
 /* charts */
 svg text{font-family:"IBM Plex Mono",monospace}
-.chart svg{display:block;width:100%;height:auto}
+.chart{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.chart svg{display:block;width:100%;min-width:var(--chart-min-w,100%);height:auto}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--text);margin-top:8px}
 .legend .li{display:flex;align-items:center;gap:6px}
 .legend .box{width:11px;height:11px;border-radius:2px}

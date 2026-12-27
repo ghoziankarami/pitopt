@@ -192,11 +192,9 @@ def demo_page(browser, demo_site):
 
 
 def wait_for_plot(page, timeout: int = 20000) -> None:
-    """Plotly loads its vendor script and builds the WebGL scene asynchronously; the text in the button flips
-    before that finishes, so a screen that needs the plot waits for it by itself rather than by a fixed sleep.
-    Plotly attaches its own "js-plotly-plot" class to the div it is given (#d3d itself, not a child of it), so
-    the selector is the element, not a descendant; the WebGL canvas inside it is the proof the scene was built."""
-    page.wait_for_selector("#d3d.js-plotly-plot canvas", timeout=timeout)
+    """Three.js loads and builds the WebGL scene asynchronously; the text in the button flips before that
+    finishes, so a screen that needs the scene waits for its canvas rather than by a fixed sleep."""
+    page.wait_for_selector("#d3d canvas.s3d-canvas", timeout=timeout)
 
 
 def go(page, screen: str, wait: str = "h1") -> None:
@@ -257,6 +255,22 @@ def test_generate_streams_benches_then_shows_the_findings_and_the_exaggeration(p
     # in-page tab is scoped by its own container so the click cannot land on that hidden one instead.
     page.click("main button[data-act='dTab'][data-k='val']")
     assert "Timur" in page.inner_text("main")                                         # the sector limit set to 20 degrees must fail
+    assert not page.problems, page.problems
+
+
+def test_the_3d_bench_surface_covers_the_design_in_plan_exactly_once(page):
+    """Faces and berms together must project onto the area inside the top crest: no gap, no overlap."""
+    generate(page)
+    got = page.evaluate("""async () => {
+        const [{ solid }, { D }] = await Promise.all([import('/static/js/design/three.js'), import('/static/js/design/core.js')]);
+        const area = (r) => Math.abs(r.reduce((s, [x, y], i) => { const [p, q] = r[(i + 1) % r.length]; return s + (x - r[0][0]) * (q - r[0][1]) - (p - r[0][0]) * (y - r[0][1]); }, 0)) / 2;
+        const net = (polys) => polys.reduce((s, p) => s + area(p.o) - p.h.reduce((a, h) => a + area(h), 0), 0);
+        const list = [...D.result.benches].sort((a, b) => b.crest_rl - a.crest_rl), m = solid(window.THREE, list);
+        let plan = 0;
+        for (let i = 0; i < m.tri.length; i += 3) plan += area([0, 1, 2].map((k) => m.pos.slice(m.tri[i + k] * 3, m.tri[i + k] * 3 + 2)));
+        return { plan, top: net(list[0].crest) };
+    }""")
+    assert got["plan"] == pytest.approx(got["top"], rel=0.02)
     assert not page.problems, page.problems
 
 

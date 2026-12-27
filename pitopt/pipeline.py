@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 
-from .config import ProjectConfig
+from .config import ProjectConfig, reports_in_volume
 from .core.cancel import CancelToken
 from .core.design import bench_geometry, design_grid, domain_geometries, face_position, pit_shell, reconcile, shell_for_display
 from .core.design_detail.builder import build_design
@@ -201,10 +201,17 @@ def headline_pairs(cfg: ProjectConfig, result: PitResult) -> list:
         ("Final pit", f"shell {result.final_shell}, RF {result.final_rf:.2f} — {result.final_reason}"),
         ("Undiscounted value", f"{row.value:,.0f}"),
         ("Total volume", f"{row.volume / 1e6:,.2f} Mm3"),
-        ("Rock mined", f"{row.rock_tonnes / 1e6:,.2f} Mt"),
-        ("Plant feed", f"{row.ore_tonnes / 1e6:,.2f} Mt"),
-        ("Waste", f"{row.waste_tonnes / 1e6:,.2f} Mt (strip ratio {row.strip_ratio:,.2f})"),
     ]
+    if reports_in_volume(cfg.economics):
+        waste_m3 = row.volume - row.ore_volume
+        strip = waste_m3 / row.ore_volume if row.ore_volume > 0 else float("nan")
+        pairs += [("Ore, in situ", f"{row.ore_volume:,.0f} m3"), ("Waste", f"{waste_m3:,.0f} m3 (strip ratio {strip:,.2f} m3/m3)")]
+    else:
+        pairs += [
+            ("Rock mined", f"{row.rock_tonnes / 1e6:,.2f} Mt"),
+            ("Plant feed", f"{row.ore_tonnes / 1e6:,.2f} Mt"),
+            ("Waste", f"{row.waste_tonnes / 1e6:,.2f} Mt (strip ratio {row.strip_ratio:,.2f})"),
+        ]
     for product in cfg.economics.products:
         pairs.append((product.name.title(), f"{row[f'{product.name}_tonnes']:,.0f} t"))
     pairs += [
@@ -324,6 +331,7 @@ def run_notes(cfg: ProjectConfig, result: PitResult) -> dict:
         "blocks_on_bottom_bench": result.closure["on_bottom"],
         "blocks_on_lateral_limit": result.closure["on_sides"],
         "shell_nesting_violations": result.nesting_violations,
+        "rock_density": "known" if cfg.block_model.density_known else DENSITY_UNKNOWN_NOTE,
         "economic_basis": "optimisation_shell",
         "design_economics_reconciled": bool(result.design and "schedule_reconciliation" in result.design) if result.design else None,
     }
@@ -338,8 +346,16 @@ def run_notes(cfg: ProjectConfig, result: PitResult) -> dict:
     return notes
 
 
+DENSITY_UNKNOWN_NOTE = (
+    'Rock density is not known. Every rock, ore and waste "tonne" in the tables and files of this run is a cubic metre; '
+    "only product tonnes are mass."
+)
+
+
 def collect_warnings(cfg: ProjectConfig, result: PitResult) -> list:
     warnings = []
+    if not cfg.block_model.density_known:
+        warnings.append(DENSITY_UNKNOWN_NOTE)
     subsurface_voids = int(result.blocks.attrs.get("unestimated_dropped_subsurface", 0) or 0)
     if subsurface_voids > 0:
         warnings.append(
@@ -814,7 +830,8 @@ def run(cfg: ProjectConfig, verbose: bool = True, log_fn: Callable[[str], None] 
 
         plot_path = out_dir / f"{cfg.name}_review.png"
         step = max(1, int(max(len(xs), len(ys)) / 200))
-        write_review_plot(xs[::step], ys[::step], final_face[::step, ::step], report, str(plot_path), cfg.name)
+        write_review_plot(xs[::step], ys[::step], final_face[::step, ::step], report, str(plot_path), cfg.name,
+                          in_volume=reports_in_volume(cfg.economics))
         outputs["review_plot"] = str(plot_path)
 
     result = PitResult(

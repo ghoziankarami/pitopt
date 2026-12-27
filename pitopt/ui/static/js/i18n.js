@@ -191,6 +191,7 @@ const patterns = [
   [/^Kosong = di azimut tempat dinding terlebar: ([−-]?[\d.,]+)°\.$/, (a) => `Blank = use the azimuth with the widest wall: ${a}°.`],
   [/^Bench (\d+) sudah tampil$/, (b) => `Bench ${b} shown`],
   [/^Bench (\d+) dari (\d+) sudah tampil$/, (b, tot) => `${b} of ${tot} benches shown`],
+  [/^(\d+) skenario \((\d+) selesai\)$/, (n, d) => `${n} ${Number(n) === 1 ? "scenario" : "scenarios"} (${d} completed)`],
   [/^skenario (.+)$/, (s) => `scenario ${translateCore(s, false)}`],
   [/^Ramp putus di bench (\d+): (.+)$/, (b, r) => `Ramp broken at bench ${b}: ${r}`],
   [/^(Rock|Umpan|Nilai) desain ([+−-]?[\d.,]+) % terhadap shell \(peringatan > ([\d.,]+) %, blokir > ([\d.,]+) %\)\.$/, (name, v, w, b) => `Design ${{ Rock: "rock", Umpan: "ore", Nilai: "value" }[name]} is ${v}% relative to the shell (warning threshold >${w}%; blocking threshold >${b}%).`],

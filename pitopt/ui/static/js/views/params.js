@@ -87,9 +87,12 @@ function checks() {
   return bad;
 }
 
+const fieldId = (path) => "param-" + String(path).replace(/[^a-zA-Z0-9_-]+/g, "-");
+
 function field(path, label, unit, type, hint, opt, errs) {
   const v = cur(path);
   if (v === undefined && !(path in (S.cfg?.resolved ? flat(S.cfg.resolved) : {})) && !path.startsWith("final_pit") && !path.startsWith("design.berm")) return "";
+  const id = fieldId(path);
   const changed = path in S.draft;
   const pv = provOf(path);
   const err = errs.find((e) => e[0] === path);
@@ -97,13 +100,13 @@ function field(path, label, unit, type, hint, opt, errs) {
   const demo = isDemo();
   const dis = demo ? "disabled" : "";
   let input;
-  if (type === "bool") input = `<input type="checkbox" data-on="pset" data-path="${path}" data-t="bool" ${v ? "checked" : ""} ${dis}>`;
-  else if (type === "sel") input = `<select data-on="pset" data-path="${path}" data-t="sel" ${dis}>${opt.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  if (type === "bool") input = `<input id="${esc(id)}" type="checkbox" data-on="pset" data-path="${path}" data-t="bool" ${v ? "checked" : ""} ${dis}>`;
+  else if (type === "sel") input = `<select id="${esc(id)}" data-on="pset" data-path="${path}" data-t="sel" ${dis}>${opt.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
   else {
     const shown = v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : v;
-    input = `<input type="text" data-on="pset" data-path="${path}" data-t="${type === "list" ? "list" : opt === "csv" ? "csv" : type === "string" ? "string" : type === "optnum" || opt === "optnum" ? "optnum" : "num"}" value="${esc(shown)}" ${type === "num" || type === "optnum" ? 'inputmode="decimal"' : ""} ${dis}>`;
+    input = `<input id="${esc(id)}" type="text" data-on="pset" data-path="${path}" data-t="${type === "list" ? "list" : opt === "csv" ? "csv" : type === "string" ? "string" : type === "optnum" || opt === "optnum" ? "optnum" : "num"}" value="${esc(shown)}" ${type === "num" || type === "optnum" ? 'inputmode="decimal"' : ""} ${dis}>`;
   }
-  return `<div class="fld ${pv?.source === "asumsi" ? "assume" : ""} ${changed ? "changed" : ""} ${err ? "err" : ""}"><label>${esc(label)} ${unit ? `<span class="muted xs">${esc(unit)}</span>` : ""} <span class="grow"></span>${tag}</label>${input}${err ? `<div class="hint bad">${esc(err[1])}</div>` : hint ? `<div class="hint">${esc(hint)}</div>` : ""}${pv?.note && !err ? `<div class="hint">${esc(pv.note)}${pv.ref ? ` · <span class="num">${esc(pv.ref)}</span>` : ""}</div>` : ""}</div>`;
+  return `<div class="fld ${pv?.source === "asumsi" ? "assume" : ""} ${changed ? "changed" : ""} ${err ? "err" : ""}"><label for="${esc(id)}">${esc(label)} ${unit ? `<span class="muted xs">${esc(unit)}</span>` : ""} <span class="grow"></span>${tag}</label>${input}${err ? `<div class="hint bad">${esc(err[1])}</div>` : hint ? `<div class="hint">${esc(hint)}</div>` : ""}${pv?.note && !err ? `<div class="hint">${esc(pv.note)}${pv.ref ? ` · <span class="num">${esc(pv.ref)}</span>` : ""}</div>` : ""}</div>`;
 }
 function flat(o, pre = "", out = {}) { for (const [k, v] of Object.entries(o || {})) { if (v && typeof v === "object" && !Array.isArray(v)) flat(v, pre + k + ".", out); else out[pre + k] = v; } return out; }
 
@@ -111,9 +114,9 @@ function productsTable(errs) {
   const prods = S.cfg.resolved.economics.products || [];
   const der = ui.derived || S.cfg.derived || {};
   const demo = isDemo();
-  const cell = (name, key, w = 84) => { const { path, value } = prodVal(name, key); return `<td><input type="text" style="width:${w}px;text-align:right" class="${path in S.draft ? "chg" : ""}" data-on="pset" data-path="${path}" data-t="num" value="${esc(value ?? "")}" ${demo ? "disabled" : ""}></td>`; };
-  return `<div style="overflow:auto"><table class="t"><thead><tr><th class="l">Produk</th><th>Harga</th><th class="l">Satuan</th><th>Recovery pabrik</th><th>Biaya proses USD/t</th><th>Biaya jual USD/m³</th><th>Margin/ t umpan</th></tr></thead><tbody>
-    ${prods.map((p) => `<tr><td class="l"><b>${esc(p.name)}</b></td>${cell(p.name, "price")}<td class="l muted">USD/${esc(p.price_unit)}</td>${cell(p.name, "plant_recovery", 70)}${cell(p.name, "processing_cost_per_tonne")}${cell(p.name, "selling_cost_per_volume")}<td class="num ${(der.margins?.[p.name] ?? 0) < 0 ? "bad" : ""}">${der.margins?.[p.name] != null ? fmt(der.margins[p.name], 2) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
+  const cell = (name, rowIdx, key, colId, w = 84) => { const { path, value } = prodVal(name, key); const id = fieldId(path); return `<td><input id="${esc(id)}" type="text" style="width:${w}px;text-align:right" class="${path in S.draft ? "chg" : ""}" data-on="pset" data-path="${path}" data-t="num" aria-labelledby="prod-row-${rowIdx} ${colId}" value="${esc(value ?? "")}" ${demo ? "disabled" : ""}></td>`; };
+  return `<div style="overflow:auto"><table class="t"><thead><tr><th class="l">Produk</th><th id="prod-col-price">Harga</th><th class="l">Satuan</th><th id="prod-col-rec">Recovery pabrik</th><th id="prod-col-proc">Biaya proses USD/t</th><th id="prod-col-sell">Biaya jual USD/m³</th><th>Margin/ t umpan</th></tr></thead><tbody>
+    ${prods.map((p, idx) => `<tr><td class="l" id="prod-row-${idx}"><b>${esc(p.name)}</b></td>${cell(p.name, idx, "price", "prod-col-price")}<td class="l muted">USD/${esc(p.price_unit)}</td>${cell(p.name, idx, "plant_recovery", "prod-col-rec", 70)}${cell(p.name, idx, "processing_cost_per_tonne", "prod-col-proc")}${cell(p.name, idx, "selling_cost_per_volume", "prod-col-sell")}<td class="num ${(der.margins?.[p.name] ?? 0) < 0 ? "bad" : ""}">${der.margins?.[p.name] != null ? fmt(der.margins[p.name], 2) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 export function render() {
@@ -174,7 +177,7 @@ A.pRun = () => { if (isDemo()) return; startRun(clone(S.draft), `${S.scenario} (
 A.pSave = () => { if (isDemo()) return; askSave(false); };
 A.pDup = () => { if (isDemo()) return; askSave(true); };
 function askSave(dup) {
-  modal("Simpan skenario", `<div class="fld"><label>Nama skenario baru</label><input type="text" id="sname" style="width:100%" value="${esc(S.scenario)} (baru)"></div><div id="serr" class="small bad"></div>`, `<button class="btn primary" data-act="doSave" data-dup="${dup ? 1 : ""}">Simpan</button>`);
+  modal("Simpan skenario", `<div class="fld"><label for="sname">Nama skenario baru</label><input type="text" id="sname" style="width:100%" value="${esc(S.scenario)} (baru)"></div><div id="serr" class="small bad"></div>`, `<button class="btn primary" data-act="doSave" data-dup="${dup ? 1 : ""}">Simpan</button>`);
 }
 A.doSave = async (el) => {
   const name = document.getElementById("sname").value.trim();
