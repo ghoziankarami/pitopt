@@ -124,7 +124,8 @@ def test_tutorial_marvin_replay_matches_documented_kpis(tmp_path: Path) -> None:
 
     # Expected warnings & verification pass
     tags = {w["tag"] for w in doc["warnings"]}
-    assert {"DESAIN BELUM DIREKONSILIASI", "PIT TIDAK TERTUTUP", "ASUMSI"} <= tags
+    assert {"BASIS DESAIN RASTER", "PIT TIDAK TERTUTUP", "ASUMSI"} <= tags
+    assert "DESAIN BELUM DIREKONSILIASI" not in tags
     assert (
         doc["verification"]["walls"],
         doc["verification"]["cone"],

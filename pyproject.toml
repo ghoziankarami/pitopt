@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pitopt"
-version = "1.2.0"
+version = "1.2.1"
 description = "Open-pit ultimate pit optimisation (maximum closure) with nested RAF shells, pushbacks, scheduling, sensitivity and DXF/CSV/Excel/PDF output"
 requires-python = ">=3.10"
 license = "AGPL-3.0-only"
@@ -44,6 +44,7 @@ pitopt = ["ui/static/**/*"]          # the web UI ships with the package
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the bare `pytest` command must also find `tests.*` imports
 addopts = "-q"
 markers = [
     "browser: drives Chromium via Playwright (skips when no browser is installed)",

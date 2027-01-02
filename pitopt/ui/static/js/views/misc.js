@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 import { S, notify, loadCompare, scenarioMeta } from "../store.js";
 import { A } from "../actions.js";
-import { fmt, fmtInt, mUSD, mt, pcts, esc, tr, qs, isDemo, localOnly } from "../util.js";
+import { fmt, fmtInt, mUSD, mt, pcts, esc, tr, qs, isDemo, localOnly, reportUnits, unitLabels, matAmt, srAmt, formatYears } from "../util.js";
 import { sensitivity } from "../charts.js";
 import { pageHead, empty, banners } from "./common.js";
 import { startRun } from "../run.js";
@@ -25,15 +25,16 @@ export function mount(root, view) {
 /* ── Sensitivitas ── */
 function sensitivitas(r) {
   if (!r.sensitivity) return `<div class="page">${pageHead("Sensitivitas", "")}<div class="card"><div class="empty">Sensitivitas tidak dihitung di skenario ini. Aktifkan jadwal dan sensitivitas di Parameter.</div></div></div>`;
+  const u = reportUnits(r), L = unitLabels(u);
   const s = r.sensitivity, prods = Object.keys(s.per_product || {});
   const tabs = ["all", ...prods].map((p) => `<button role="tab" aria-selected="${ui.sensProduct === p}" data-act="sensProd" data-v="${esc(p)}" class="${ui.sensProduct === p ? "on" : ""}">${p === "all" ? "Semua harga" : esc(p)}</button>`).join("");
   const rows = (ui.sensProduct === "all" ? s.all : s.per_product[ui.sensProduct]);
   const be = s.breakeven;
   return `<div class="page">${pageHead("Sensitivitas", "NPV pit terhadap faktor harga, pit dioptimasi ulang di tiap titik", `<div class="tabs" role="tablist">${tabs}</div>`)}
-  <div class="split"><div class="card"><div class="chart">${sensitivity(s, { w: 520, h: 300, perProduct: ui.sensProduct !== "all" ? ui.sensProduct : false })}</div>
+  <div class="split"><div class="card"><div class="chart">${sensitivity(s, { w: 520, h: 300, perProduct: ui.sensProduct !== "all" ? ui.sensProduct : false, units: u })}</div>
     <p class="howto">${s.all.some((x) => x.npv < 0) ? `NPV negatif pada faktor harga ${s.all.filter((x) => x.npv < 0).map((x) => fmt(x.price_factor * 100, 0) + "%").join(", ")}. Pit final tetap; blok dinilai ulang pada harga itu.` : "NPV positif di seluruh rentang harga yang diuji."}</p></div>
-  <div class="card flat"><div style="padding:14px 20px 4px"><h2>Tabel</h2></div><div style="overflow:auto"><table class="t"><thead><tr><th class="l">Faktor harga</th><th>Value jt</th><th>NPV jt</th>${ui.sensProduct === "all" ? "<th>Umpan Mt</th><th>Periode</th>" : ""}</tr></thead>
-    <tbody>${rows.map((x) => `<tr class="${x.price_factor === 1 ? "final" : ""}"><td class="l">${fmt(x.price_factor * 100, 0)}%</td><td>${mUSD(x.value)}</td><td class="${x.npv < 0 ? "bad" : ""}">${mUSD(x.npv)}</td>${ui.sensProduct === "all" ? `<td>${mt(x.ore_tonnes)}</td><td>${x.periods}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+  <div class="card flat"><div style="padding:14px 20px 4px"><h2>Tabel</h2></div><div style="overflow:auto"><table class="t"><thead><tr><th class="l">Faktor harga</th><th>Value ${esc(L.moneyM)}</th><th>NPV ${esc(L.moneyM)}</th>${ui.sensProduct === "all" ? (L.isVol || L.unknown ? "<th>Periode</th>" : "<th>Umpan Mt</th><th>Periode</th>") : ""}</tr></thead>
+    <tbody>${rows.map((x) => `<tr class="${x.price_factor === 1 ? "final" : ""}"><td class="l">${fmt(x.price_factor * 100, 0)}%</td><td>${mUSD(x.value)}</td><td class="${x.npv < 0 ? "bad" : ""}">${mUSD(x.npv)}</td>${ui.sensProduct === "all" ? (L.isVol || L.unknown ? `<td>${x.periods}</td>` : `<td>${mt(x.ore_tonnes)}</td><td>${x.periods}</td>`) : ""}</tr>`).join("")}</tbody></table></div>
     <p class="xs muted" style="padding:10px 20px 14px;margin:0">Titik impas: <b>${be != null ? pcts(be, 1) : "tidak ditemukan"}</b> dari harga rencana. ${r.kpis.leverage ? `Leverage ${fmt(r.kpis.leverage, 1)}× — 1% harga menggeser NPV ~${fmt(r.kpis.leverage, 1)}%.` : ""}</p></div></div></div>`;
 }
 A.sensProd = (el) => { ui.sensProduct = el.dataset.v; notify(); };
@@ -101,12 +102,15 @@ function bandingkan() {
   const all = S.projects.flatMap((p) => p.scenarios.filter((s) => s.has_results).map((s) => ({ id: `${p.id}/${s.id}`, p, s })));
   if (!ui.pick.size && all.length) for (const a of all.slice(0, 4)) ui.pick.add(a.id);
   const chosen = [...ui.pick].filter((id) => S.compare[id]);
-  const picks = all.map((a) => `<label class="chk"><input type="checkbox" data-act="cmpPick" data-id="${esc(a.id)}" ${ui.pick.has(a.id) ? "checked" : ""}> ${esc(a.p.title || a.p.id)} · ${esc(a.s.name)}</label>`).join("");
+  const picks = all.map((a) => `<label class="chk"><input type="checkbox" data-act="cmpPick" data-id="${esc(a.id)}" ${ui.pick.has(a.id) ? "checked" : ""}> <span>${esc(a.p.title || a.p.id)}</span> · <span>${esc(a.s.name)}</span></label>`).join("");
   const line = (label, f) => `<tr><td class="l">${label}</td>${chosen.map((id) => `<td>${f(S.compare[id])}</td>`).join("")}</tr>`;
-  const table = chosen.length ? `<div class="card flat" style="margin-top:16px;overflow:auto"><table class="t"><thead><tr><th class="l"></th>${chosen.map((id) => `<th>${esc(S.compare[id].meta.scenario || id.split("/")[1])}</th>`).join("")}</tr></thead><tbody>
-    ${line("RF pit final", (r) => fmt(r.kpis.final_rf, 2))}${line("Rock Mt", (r) => mt(r.kpis.rock_t))}${line("Umpan Mt", (r) => mt(r.kpis.ore_t))}${line("SR", (r) => fmt(r.kpis.strip_ratio, 2))}
-    ${line("Value jt", (r) => mUSD(r.kpis.value_undiscounted))}${line("NPV rencana jt", (r) => `<b>${mUSD(r.kpis.npv_plan)}</b>`)}${line("NPV best/worst jt", (r) => `${mUSD(r.kpis.npv_best)} / ${mUSD(r.kpis.npv_worst)}`)}
-    ${line("Pushback", (r) => r.kpis.pushbacks)}${line("Periode", (r) => r.kpis.periods)}${line("Impas harga", (r) => (r.kpis.breakeven != null ? pcts(r.kpis.breakeven, 0) : "–"))}</tbody></table></div>` : `<div class="card" style="margin-top:16px"><div class="empty">Pilih minimal satu skenario dengan hasil.</div></div>`;
+  const withUnit = (r, kind) => { const u = reportUnits(r), L = unitLabels(u); return `${mt(matAmt(r.kpis, kind, u))} ${esc(L.matM)}`; };
+  const withSr = (r) => { const u = reportUnits(r), L = unitLabels(u); return `${fmt(srAmt(r.kpis, u), 2)} ${esc(L.sr)}`; };
+  const withCur = (r, v, bold = false) => { const u = reportUnits(r), L = unitLabels(u); const s = `${mUSD(v)} ${esc(L.moneyM)}`; return bold ? `<b>${s}</b>` : s; };
+  const table = chosen.length ? `<div class="card flat" style="margin-top:16px;overflow:auto"><table class="t"><thead><tr><th class="l"></th>${chosen.map((id) => `<th><span>${esc(S.compare[id].meta.project || id.split("/")[0])}</span> · <span>${esc(S.compare[id].meta.scenario || id.split("/")[1])}</span></th>`).join("")}</tr></thead><tbody>
+    ${line("RF pit final", (r) => fmt(r.kpis.final_rf, 2))}${line("Rock", (r) => withUnit(r, "rock"))}${line("Umpan", (r) => withUnit(r, "ore"))}${line("SR", (r) => withSr(r))}
+    ${line("Value", (r) => withCur(r, r.kpis.value_undiscounted))}${line("NPV rencana", (r) => withCur(r, r.kpis.npv_plan, true))}${line("NPV best/worst", (r) => { const u = reportUnits(r), L = unitLabels(u); return `${mUSD(r.kpis.npv_best)} / ${mUSD(r.kpis.npv_worst)} ${esc(L.moneyM)}`; })}
+    ${line("Pushback", (r) => r.kpis.pushbacks)}${line("Periode", (r) => { const u = reportUnits(r); const yrs = formatYears(r.kpis.periods, u); return u.periodYears != null && u.periodYears !== 1 && yrs != null ? `${r.kpis.periods} (${yrs} th)` : r.kpis.periods; })}${line("Impas harga", (r) => (r.kpis.breakeven != null ? pcts(r.kpis.breakeven, 0) : "–"))}</tbody></table></div>` : `<div class="card" style="margin-top:16px"><div class="empty">Pilih minimal satu skenario dengan hasil.</div></div>`;
   return `<div class="page">${pageHead("Bandingkan", "skenario berdampingan; hanya yang sudah dijalankan")}<div class="card"><div class="row" style="flex-wrap:wrap;gap:14px">${picks || "Belum ada skenario dengan hasil."}</div></div>${table}</div>`;
 }
 A.cmpPick = (el) => { el.checked ? ui.pick.add(el.dataset.id) : ui.pick.delete(el.dataset.id); loadCompare([...ui.pick]).then(notify); };

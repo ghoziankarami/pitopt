@@ -9,10 +9,10 @@ import uuid
 from pathlib import Path
 
 from .config import ProjectConfig
-from .core.economics import marginal_cutoff_grades, product_margin
+from .core.economics import product_margin
 from .core.precedence import auto_bench_levels, effective_slope
 from .io.console import format_report, summarise_pit
-from .pipeline import run
+from .pipeline import _read_density_column_for_cutoff, cutoff_summary, run
 from .ui.staging import discard, promote, staging_dir
 
 
@@ -74,15 +74,29 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     print(f"Revenue factors: {cfg.shells.revenue_factors}")
     print(f"Grade basis    : {econ.grade_basis}")
     print("Products       :")
-    cutoffs = marginal_cutoff_grades(econ, 1.0, cfg.block_model.density)
+    density_df = _read_density_column_for_cutoff(cfg)
+    info = cutoff_summary(cfg, density_df)
+    cutoffs = info["marginal_plant"]
+    reasons = info["reasons"]
+    rho = info["density"]
+    rho_label = f"{rho:g} t/m3 ({info['density_source']})" if rho is not None else f"unavailable ({info['density_source']})"
+    print(f"  cutoff basis : density {rho_label}")
     for product in econ.products:
         margin = product_margin(econ, product, 1.0)
+        cutoff_val = cutoffs[product.name]
+        cutoff_text = (
+            f"unavailable ({reasons.get(product.name, info['density_source'])})"
+            if cutoff_val is None
+            else f"{cutoff_val:.4f}"
+        )
         print(
             f"  {product.name:<12} price {product.price:>9,.2f}  recovery {product.plant_recovery:.3f}"
-            f"  net margin/t {margin:>9,.2f}  cutoff {cutoffs[product.name]:.4f}"
+            f"  net margin/t {margin:>9,.2f}  cutoff {cutoff_text}"
         )
-    feed_cost = econ.processing_cost_per_volume + cfg.block_model.density * econ.processing_cost_per_tonne
-    if feed_cost <= 0:
+    if not econ.domain_processing_cost_per_tonne and (
+        (econ.processing_cost_per_volume <= 0 and econ.processing_cost_per_tonne <= 0)
+        or (rho is not None and econ.processing_cost_per_volume + rho * econ.processing_cost_per_tonne <= 0)
+    ):
         print("  (no ore-level processing cost, so cutoff is zero — the pit limit is set")
         print("   by whether revenue covers mining and rehabilitation, not by grade)")
 
@@ -98,6 +112,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 def _cmd_reblock(args: argparse.Namespace) -> int:
     from .core.reblock import ReblockSpec, reblock, write_outputs
 
+    grade_bases: dict[str, str] = {}
+    for item in args.grade_basis or []:
+        if "=" not in item:
+            raise ValueError(f"Invalid --grade-basis {item!r}; expected COL=BASIS")
+        col, basis = item.split("=", 1)
+        grade_bases[col.strip()] = basis.strip()
+
     spec = ReblockSpec(
         source=args.source,
         x=args.x, y=args.y, z=args.z,
@@ -106,10 +127,12 @@ def _cmd_reblock(args: argparse.Namespace) -> int:
         size_z=args.size_cols[2] if args.size_cols else None,
         parent=tuple(args.parent) if args.parent else None,
         grades=args.grades or [],
+        grade_bases=grade_bases,
         categories=args.categories or [],
         density=args.density,
         target=tuple(args.size),
         normalise=dict(args.normalise or []),
+        unestimated_action=args.unestimated_action,
     )
     blocks, summary = reblock(spec)
     written = write_outputs(blocks, spec, args.out, args.name, surface=not args.no_topo)
@@ -122,6 +145,9 @@ def _cmd_reblock(args: argparse.Namespace) -> int:
     print(f"Volume reblocked  : {summary['output_volume']:,.1f} m3  "
           f"(difference {summary['output_volume'] - summary['source_volume']:+,.3f})")
     print(f"Grades weighted by: {summary['grade_weighting']}")
+    if summary.get("grade_weighting_by_column"):
+        parts = ", ".join(f"{col}: {w}" for col, w in summary["grade_weighting_by_column"].items())
+        print(f"Weighting / column: {parts}")
     table = summary["source_volume_by_category"]
     if table is not None:
         print("\nSource volume by " + " x ".join(spec.categories) + " (reconcile against the published resource):")
@@ -140,6 +166,8 @@ def _cmd_reblock(args: argparse.Namespace) -> int:
         "source_volume": summary["source_volume"],
         "output_volume": summary["output_volume"],
         "grade_weighting": summary["grade_weighting"],
+        "grade_weighting_by_column": summary.get("grade_weighting_by_column", {}),
+        "grade_bases": summary.get("grade_bases", {}),
         "categories": list(spec.categories),
         "source_volume_by_category": (
             table.reset_index().rename(columns={"volume": "volume_m3"}).to_dict("records") if table is not None else []
@@ -187,8 +215,16 @@ def main(argv: list[str] | None = None) -> int:
     reblock_parser.add_argument("--size-cols", nargs=3, metavar=("SX", "SY", "SZ"), help="per-block size columns")
     reblock_parser.add_argument("--parent", nargs=3, type=float, metavar=("PX", "PY", "PZ"), help="fixed source block size")
     reblock_parser.add_argument("--grades", nargs="*", help="grade columns to average")
+    reblock_parser.add_argument(
+        "--grade-basis", action="append", metavar="COL=BASIS",
+        help="grade basis per column (repeatable), e.g. --grade-basis Sn=kgm3 --grade-basis Cu=mass_percent",
+    )
     reblock_parser.add_argument("--categories", nargs="*", help="categorical columns (domain, class)")
-    reblock_parser.add_argument("--density", help="density column; grades are then mass-weighted")
+    reblock_parser.add_argument("--density", help="density column; mass-basis grades are then mass-weighted")
+    reblock_parser.add_argument(
+        "--unestimated-action", choices=["reject", "drop", "zero_waste"], default="reject",
+        help="policy for <= -999 unestimated sentinel sub-blocks",
+    )
     reblock_parser.add_argument(
         "--normalise", nargs=2, action="append", metavar=("COLUMN", "REGEX"),
         help="strip a pattern from a categorical column first, e.g. --normalise CLASS '\\d+$'",

@@ -34,8 +34,13 @@ concurrent use.
 from __future__ import annotations
 
 import copy
+import functools
+import math
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+import pandas as pd
 
 try:
     from mcp.server.mcpserver import MCPServer
@@ -44,8 +49,9 @@ except ImportError:
         from mcp.server.fastmcp import FastMCP as MCPServer
     except ImportError:
         class MCPServer:  # pragma: no cover - fallback when optional [mcp] extra is absent
-            def __init__(self, name: str) -> None:
+            def __init__(self, name: str, version: str = "") -> None:
                 self.name = name
+                self.version = version
 
             def tool(self):
                 def decorator(fn):
@@ -59,20 +65,60 @@ except ImportError:
                     "Install with: pip install -e '.[mcp]'"
                 )
 
-from .config import ProjectConfig, reports_in_volume
-from .core.economics import breakeven_cutoff_grades, marginal_cutoff_grades
+try:
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:
+    try:
+        from mcp.server.fastmcp.exceptions import ToolError
+    except ImportError:
+        class ToolError(RuntimeError):  # pragma: no cover - fallback when optional [mcp] extra is absent
+            """Fallback ToolError when optional [mcp] extra is absent."""
+
+from . import __version__
+from .config import ProjectConfig, material_basis
 from .core.limits import check_solver_memory
 from .core.precedence import auto_bench_levels, cone_offsets
 from .core.reblock import ReblockSpec, reblock, write_outputs
 from .core.reserves import reconciliation_frame, reserve_statement_frame
-from .geosuite_handoff import create_project
+from .geosuite_handoff import create_project, is_geosuite_audit_csv, preview_geosuite
 from .io.blockmodel import load_block_model, parse_csv_comment_metadata
 from .io.console import format_report, summarise_pit
-from .pipeline import DENSITY_UNKNOWN_NOTE, PitResult, clip_to_surface, load_elevation, run
+from .pipeline import (
+    PitResult,
+    _read_density_column_for_cutoff,
+    clip_to_surface,
+    collect_warnings,
+    cutoff_summary,
+    load_elevation,
+    run,
+)
 from .provenance import fingerprint
 from .ui.design_service import build_design
+from .ui.staging import discard, promote, staging_dir
 
-mcp = MCPServer("pit-optimizer")
+
+def _build_mcp_server() -> MCPServer:
+    try:
+        return MCPServer("pit-optimizer", version=__version__)
+    except TypeError:
+        return MCPServer("pit-optimizer")
+
+
+mcp = _build_mcp_server()
+
+
+def _mcp_tool(fn):
+    """Register an MCP tool and surface input/IO failures as ToolError (never opaque SDK errors)."""
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ToolError:
+            raise
+        except (ValueError, KeyError, OSError, pd.errors.EmptyDataError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    return mcp.tool()(wrapped)
 
 
 @dataclass
@@ -90,10 +136,43 @@ class PitOptCommands:
     def load_project(self, config_path: str) -> str:
         """Load a pitopt project YAML and report resolved parameters."""
         cfg = ProjectConfig.from_yaml(config_path)
+        bm_path = Path(cfg.block_model.path)
+        if bm_path.is_file():
+            try:
+                header = pd.read_csv(bm_path, nrows=0, comment="#")
+            except pd.errors.EmptyDataError as exc:
+                raise ValueError(
+                    f"Block model CSV '{bm_path.name}' is empty. "
+                    "Provide a CSV with header and block rows."
+                ) from exc
+            columns = list(header.columns)
+            required_grade_cols: list[str] = []
+            if cfg.block_model.grade_col:
+                required_grade_cols.append(cfg.block_model.grade_col)
+            for p in cfg.economics.products:
+                if p.grade_col and p.grade_col not in required_grade_cols:
+                    required_grade_cols.append(p.grade_col)
+            missing_grade_cols = [c for c in required_grade_cols if c not in columns]
+            if missing_grade_cols:
+                raise ValueError(
+                    f"Grade column(s) {missing_grade_cols!r} not found in block model '{bm_path.name}'. "
+                    f"Available columns: {', '.join(columns)}. "
+                    "Update block_model.grade_col / economics.products[].grade_col in project.yaml."
+                )
         self.session.config = cfg
         self.session.result = None
         econ = cfg.economics
-        rho = cfg.block_model.density
+        density_df = _read_density_column_for_cutoff(cfg)
+        info = cutoff_summary(cfg, density_df)
+        reasons = info["reasons"]
+
+        def _fmt_cutoffs(values: dict) -> dict:
+            return {
+                name: (f"unavailable ({reasons.get(name, 'density unavailable')})" if val is None else val)
+                for name, val in values.items()
+            }
+
+        rho_label = f"{info['density']} ({info['density_source']})" if info["density"] is not None else f"unavailable ({info['density_source']})"
         return (
             f"Project '{cfg.name}' loaded.\n"
             f"Block model: {cfg.block_model.path}\n"
@@ -101,14 +180,20 @@ class PitOptCommands:
             f"Slope: {cfg.slope.overall_angle_deg} deg, template levels {cfg.slope.max_bench_levels or 'auto'}\n"
             f"Revenue factors: {cfg.shells.revenue_factors}\n"
             f"Products: {', '.join(p.name for p in econ.products)}\n"
-            f"Single-product cutoffs at RF 1.0: {marginal_cutoff_grades(econ, 1.0, rho)}\n"
-            f"Full break-even cutoffs at RF 1.0: {breakeven_cutoff_grades(econ, 1.0, rho)}"
+            f"Cutoff density basis: {rho_label}\n"
+            f"Single-product cutoffs at RF 1.0: {_fmt_cutoffs(info['marginal_plant'])}\n"
+            f"Full break-even cutoffs at RF 1.0: {_fmt_cutoffs(info['breakeven_with_rehab'])}"
         )
 
     def set_product_price(self, product_name: str, price: float) -> str:
         """Override one product's price with atomic staging validation."""
         if self.session.config is None:
             return "No project loaded — call load_project first."
+        if not isinstance(price, (int, float)) or isinstance(price, bool) or not math.isfinite(price) or price <= 0:
+            raise ValueError(
+                f"Invalid price={price!r} for product {product_name!r}: "
+                "price must be a finite number strictly greater than 0."
+            )
         staged = copy.deepcopy(self.session.config)
         for product in staged.economics.products:
             if product.name.upper() == product_name.upper():
@@ -150,6 +235,16 @@ class PitOptCommands:
         """Override the overall slope angle with atomic staging validation."""
         if self.session.config is None:
             return "No project loaded — call load_project first."
+        if (
+            not isinstance(overall_angle_deg, (int, float))
+            or isinstance(overall_angle_deg, bool)
+            or not math.isfinite(overall_angle_deg)
+            or not (0 < overall_angle_deg < 90)
+        ):
+            raise ValueError(
+                f"Invalid overall_angle_deg={overall_angle_deg!r}: "
+                "slope.overall_angle_deg must be strictly in (0, 90) degrees (e.g. 45.0)."
+            )
         staged = copy.deepcopy(self.session.config)
         staged.slope.overall_angle_deg = overall_angle_deg
         staged.slope.max_bench_levels = max_bench_levels
@@ -162,6 +257,17 @@ class PitOptCommands:
         """Set the revenue factors for nested shells with atomic staging validation."""
         if self.session.config is None:
             return "No project loaded — call load_project first."
+        if (
+            not revenue_factors
+            or any(
+                not isinstance(rf, (int, float)) or isinstance(rf, bool) or not math.isfinite(rf) or rf <= 0
+                for rf in revenue_factors
+            )
+        ):
+            raise ValueError(
+                f"Invalid revenue_factors={revenue_factors!r}: "
+                "shells.revenue_factors must be a non-empty list of finite numbers > 0 (e.g. [0.8, 1.0])."
+            )
         staged = copy.deepcopy(self.session.config)
         staged.shells.revenue_factors = revenue_factors
         staged.validate()
@@ -209,6 +315,92 @@ class PitOptCommands:
             f"{mem['blocks']} blocks, memory estimate {mem['need_gb']:.2f} GB."
         )
 
+    def _format_pit_header(self, cfg: ProjectConfig, result: PitResult) -> list[str]:
+        """Lead pit outputs with warnings (incl. Inferred feed), selected shell, and NPV."""
+        lines: list[str] = []
+        warnings = collect_warnings(cfg, result)
+        if warnings:
+            lines.append("WARNINGS:")
+            for w in warnings:
+                lines.append(f"  - WARNING: {w}")
+            if result.reserve_statement:
+                non_res = result.reserve_statement.get("shell", {}).get("non_reserve_inferred_feed", {})
+                if non_res.get("blocks", 0) > 0:
+                    mb = material_basis(cfg)
+                    tot_row = (
+                        result.report[result.report["final_pit"]].iloc[0]
+                        if "final_pit" in result.report and result.report["final_pit"].any()
+                        else result.report.iloc[-1]
+                    )
+                    if mb["in_volume"]:
+                        inf_v = float(non_res.get("volume_m3") or 0.0) * cfg.economics.mining_recovery * (1.0 + cfg.economics.dilution)
+                        tot_feed = float(getattr(tot_row, "feed_volume", None) or getattr(tot_row, "ore_volume", 0.0) or 0.0)
+                        if inf_v > 0 and tot_feed > 0:
+                            pct = 100.0 * inf_v / tot_feed
+                            lines.append(
+                                f"  - Inferred plant feed share: {inf_v / 1e6:.2f} Mm3 of {tot_feed / 1e6:.2f} Mm3 ({pct:.1f}%)."
+                            )
+                    else:
+                        inf_t = float(non_res.get("rom_tonnes") or non_res.get("insitu_tonnes") or 0.0)
+                        tot_feed = float(getattr(tot_row, "ore_tonnes", 0.0) or 0.0)
+                        if inf_t > 0 and tot_feed > 0:
+                            pct = 100.0 * inf_t / tot_feed
+                            lines.append(
+                                f"  - Inferred plant feed share: {inf_t / 1e6:.2f} Mt of {tot_feed / 1e6:.2f} Mt ({pct:.1f}%)."
+                            )
+            lines.append("")
+
+        reason = f" — {result.final_reason}" if result.final_reason else ""
+        lines.append(f"Selected shell: #{result.final_shell} (RF {result.final_rf:.2f}){reason}")
+
+        currency = cfg.economics.currency
+        npv_parts: list[str] = []
+        rep = result.report
+        if "final_pit" in rep and rep["final_pit"].any():
+            sel = rep[rep["final_pit"]].iloc[0]
+            if "npv_best" in rep and pd.notna(sel.get("npv_best")):
+                npv_parts.append(f"best {currency} {float(sel['npv_best']):,.0f}")
+            if "npv_worst" in rep and pd.notna(sel.get("npv_worst")):
+                npv_parts.append(f"worst {currency} {float(sel['npv_worst']):,.0f}")
+            avg_val = sel.get("npv_average")
+            if pd.isna(avg_val):
+                avg_val = sel.get("npv_avg")
+            if avg_val is not None and pd.notna(avg_val):
+                npv_parts.append(f"avg {currency} {float(avg_val):,.0f}")
+        fin = (result.reserve_statement or {}).get("financial_metrics") or {}
+        if not npv_parts and "npv" in fin and fin["npv"] is not None:
+            npv_parts.append(f"{currency} {float(fin['npv']):,.0f}")
+        if npv_parts:
+            lines.append(f"NPV (selected shell): {', '.join(npv_parts)}")
+        else:
+            undisc = (
+                float(rep[rep["final_pit"]].iloc[0].value)
+                if "final_pit" in rep and rep["final_pit"].any()
+                else float(rep["value"].max()) if len(rep) else 0.0
+            )
+            lines.append(f"NPV: not scheduled (undiscounted shell value {currency} {undisc:,.0f})")
+        if result.schedule is not None and len(result.schedule):
+            sched_npv = float(result.schedule["discounted_cash_flow"].sum())
+            actual_p = int(len(result.schedule))
+            p_detail = f"{actual_p} period(s)"
+            if cfg.schedule.periods is not None and int(cfg.schedule.periods) != actual_p:
+                p_detail += f" (target {int(cfg.schedule.periods)}; whole-block scheduling)"
+            eff_cap = getattr(result, "effective_capacity", None)
+            if eff_cap is not None and eff_cap > 0:
+                unit = "m3" if cfg.schedule.basis == "volume" else "t"
+                p_detail += f", capacity {eff_cap:,.0f} {unit}/period"
+            lines.append(f"NPV (plan schedule): {currency} {sched_npv:,.0f} over {p_detail}")
+        sr = (result.design or {}).get("schedule_reconciliation") if isinstance(result.design, dict) else None
+        if isinstance(sr, dict) and sr.get("npv") is not None:
+            lines.append(
+                f"Raster design schedule (in_design >= 0.5): NPV {currency} {float(sr['npv']):,.0f} "
+                f"(diff {float(sr['npv_diff']):+,.0f} vs shell NPV)"
+            )
+        if not cfg.block_model.density_known:
+            lines.append("Material unit: m3 (rock density unknown; internal 1.0 is not a measurement; products in t)")
+        lines.append("")
+        return lines
+
     def run_pit_optimization(self) -> str:
         """Solve every revenue-factor shell for the loaded project and write outputs."""
         if self.session.config is None:
@@ -217,11 +409,23 @@ class PitOptCommands:
         if missing is not None:
             return missing
 
-        result = run(self.session.config, verbose=False)
-        self.session.result = result
+        cfg = self.session.config
+        final = Path(cfg.output.directory).resolve()
+        stage = staging_dir(final, uuid.uuid4().hex[:10])
+        original_directory = cfg.output.directory
+        try:
+            cfg.output.directory = str(stage)
+            result = run(cfg, verbose=False)
+            promote(stage, final, cfg.name, original_directory)
+            result.outputs = {label: str(final / Path(path).name) for label, path in result.outputs.items()}
+            self.session.result = result
+        finally:
+            discard(stage)
+            cfg.output.directory = original_directory
 
         econ = self.session.config.economics
-        lines = [
+        lines = self._format_pit_header(self.session.config, result)
+        lines += [
             format_report(result.report, econ),
             "",
             summarise_pit(result.report, result.depth, econ),
@@ -229,16 +433,6 @@ class PitOptCommands:
             "Outputs:",
         ]
         lines += [f"  {label}: {path}" for label, path in result.outputs.items()]
-        if not result.closure["closed"]:
-            lines.append(
-                f"\nWARNING: pit not closed inside the model "
-                f"({result.closure['on_bottom']} blocks on the bottom bench, "
-                f"{result.closure['on_sides']} on a lateral limit) — tonnes are understated."
-            )
-        if result.nesting_violations:
-            lines.append(f"\nWARNING: {result.nesting_violations} block(s) broke shell nesting — check numerics.")
-        if not self.session.config.block_model.density_known:
-            lines.append(f"\nWARNING: {DENSITY_UNKNOWN_NOTE}")
         return "\n".join(lines)
 
     def get_pit_images(self) -> list:
@@ -254,7 +448,8 @@ class PitOptCommands:
         """Return the pit-by-pit table from the most recent run."""
         if self.session.result is None or self.session.config is None:
             return "No pit solved yet — call run_pit_optimization first."
-        return format_report(self.session.result.report, self.session.config.economics)
+        header = self._format_pit_header(self.session.config, self.session.result)
+        return "\n".join(header + [format_report(self.session.result.report, self.session.config.economics)])
 
     def get_bench_summary(self) -> str:
         """Per-bench breakdown of the ultimate pit."""
@@ -264,7 +459,7 @@ class PitOptCommands:
         blocks = self.session.result.blocks
         pit = blocks[blocks["in_pit"]]
         is_ore = pit["destination"] == 1
-        in_volume = self.session.config is not None and reports_in_volume(self.session.config.economics)
+        in_volume = self.session.config is not None and material_basis(self.session.config)["in_volume"]
         ore, waste, unit = ("volume", "volume", "m3") if in_volume else ("ore_tonnes", "rock_tonnes", "tonnes")
         summary = (
             pit.assign(ore=pit[ore].where(is_ore, 0.0), waste=pit[waste].where(~is_ore, 0.0))
@@ -343,8 +538,10 @@ class PitOptCommands:
         size_cols: list[str] | None = None,
         parent: list[float] | None = None,
         grades: list[str] | None = None,
+        grade_bases: dict[str, str] | None = None,
         categories: list[str] | None = None,
         density: str | None = None,
+        unestimated_action: str = "reject",
         out_dir: str | None = None,
         name: str = "model",
         write_surface: bool = False,
@@ -360,9 +557,11 @@ class PitOptCommands:
             size_z=size_cols[2] if size_cols and len(size_cols) == 3 else None,
             parent=(float(parent[0]), float(parent[1]), float(parent[2])) if parent and len(parent) == 3 else None,
             grades=list(grades or []),
+            grade_bases=dict(grade_bases or {}),
             categories=list(categories or []),
             density=density,
             target=(float(target_dx), float(target_dy), float(target_dz)),
+            unestimated_action=unestimated_action,
         )
         blocks, summary = reblock(spec)
         lines = [
@@ -371,6 +570,9 @@ class PitOptCommands:
             f"  Output volume: {summary['output_volume']:,.1f} m3",
             f"  Grade weighting: {summary['grade_weighting']}",
         ]
+        if summary.get("grade_weighting_by_column"):
+            cols_txt = ", ".join(f"{col}: {w}" for col, w in summary["grade_weighting_by_column"].items())
+            lines.append(f"  Weighting by column: {cols_txt}")
         if out_dir:
             written = write_outputs(blocks, spec, out_dir, name, surface=write_surface)
             for label, path in written.items():
@@ -455,12 +657,13 @@ class PitOptCommands:
         if not stmt:
             return "No reserve statement available on current result."
         econ = self.session.config.economics
-        rsv_df = reserve_statement_frame(stmt, econ)
-        rec_df = reconciliation_frame(stmt, econ)
-        if not self.session.config.block_model.density_known:
-            # one m3 weighs 1 here, so these columns already hold cubic metres
-            rsv_df = rsv_df.rename(columns=lambda c: c.replace("Tonnes", "m3"))
-            rec_df = rec_df.rename(columns=lambda c: c.replace("Tonnes", "m3"))
+        mb = material_basis(self.session.config)
+        rsv_df = reserve_statement_frame(
+            stmt, econ, density_known=mb["density_known"], in_volume=mb["in_volume"],
+        )
+        rec_df = reconciliation_frame(
+            stmt, econ, density_known=mb["density_known"], in_volume=mb["in_volume"],
+        )
         lines = [
             f"Mineral Reserve Statement for '{self.session.config.name}':",
             rsv_df.to_string(index=False),
@@ -472,20 +675,82 @@ class PitOptCommands:
             lines.append(f"\nFinancial metrics: {stmt['financial_metrics']}")
         return "\n".join(lines)
 
-    def import_geosuite_resource_csv(self, csv_path: str, project_name: str, surface_path: str | None = None) -> str:
+    def import_geosuite_resource_csv(
+        self, csv_path: str, project_name: str, surface_path: str | None = None, grade_col: str | None = None
+    ) -> str:
         """Inspect a GeoSuite Resource CSV export (including `# CRS:` metadata) for PitOpt handoff."""
-        from pathlib import Path
-
         from .ui import onboard
 
         p = Path(csv_path).resolve()
-        info = onboard.inspect_file(p)
+        if not p.is_file():
+            raise ValueError(f"CSV file not found: {p}. Provide an existing block-model CSV path.")
+        if is_geosuite_audit_csv(p):
+            preview = preview_geosuite(p, grade_col=grade_col)
+            contained = (
+                f"{preview['contained_t']:,.2f} t"
+                if preview["contained_t"] is not None
+                else "pending (missing density, grade_unit, or grade_col)"
+            )
+            sel = preview["selection"]
+            sup = preview["support"]
+            lines = [
+                f"GeoSuite -> PitOpt handoff preview for '{project_name}':",
+                f"  Source CSV: {p}",
+                f"  Source SHA-256: {preview['source_sha256']}",
+                f"  Blocks: {preview['blocks']:,} ({' x '.join(f'{v:g}' for v in preview['block_size'])} m)",
+                f"  Revision: {preview['revision'] or 'unspecified'} (source revision: {preview['source_revision'] or 'unspecified'})",
+                f"  Domain: {preview['domain'] or (', '.join(preview['domains']) if preview['domains'] else 'unspecified')}",
+                f"  Element / grade unit: {preview['element'] or 'unspecified'} / {preview['grade_unit'] or 'unspecified'}",
+                f"  Grade column: {preview['grade_col'] or 'unspecified (choose from ' + ', '.join(preview['available_grade_cols']) + ')'}",
+                f"  Contained product: {contained}",
+                f"  Selected metal (GeoSuite): {sel['selected_metal_t']:,.2f} t"
+                if sel.get("selected_metal_t") is not None
+                else "  Selected metal (GeoSuite): unspecified",
+                f"  Density: source={preview['density_source']}, density_known={preview['density_known']}",
+                f"  Solid support: status={sup['status']}, total={sup['total_support_m3']:,.1f} m3 "
+                f"(zero={sup['zero_blocks']}, partial={sup['partial_blocks']}, full={sup['full_blocks']})",
+                f"  CRS: {preview['crs'] or 'unspecified'}",
+                f"  Vertical datum: {preview['vertical_datum'] or 'unspecified'}",
+            ]
+            if preview["classes"]:
+                cls_summary = ", ".join(f"{k}={v}" for k, v in sorted(preview["classes"].items()))
+                lines.append(f"  Screening classes (not Measured/Indicated/Inferred): {cls_summary}")
+            if surface_path:
+                s_info = onboard.inspect_file(Path(surface_path).resolve())
+                lines.append(f"  Surface: {surface_path} ({s_info.get('format')}, extent={s_info.get('extent')})")
+            if preview["warnings"]:
+                lines.append("  Warnings: " + "; ".join(preview["warnings"]))
+            if preview["questions"]:
+                lines.append("  Questions: " + "; ".join(preview["questions"]))
+            return "\n".join(lines)
+
+        try:
+            info = onboard.inspect_file(p)
+        except pd.errors.EmptyDataError as exc:
+            raise ValueError(
+                f"CSV file '{p.name}' is empty (0 rows / no columns). "
+                "Export a non-empty block-model CSV with X, Y, Z and grade columns."
+            ) from exc
+        except ValueError as exc:
+            if "no data rows" in str(exc).lower():
+                raise ValueError(
+                    f"CSV file '{p.name}' contains no data rows. "
+                    "Export a block-model CSV with at least one block row."
+                ) from exc
+            raise
         meta = parse_csv_comment_metadata(p)
+        crs_val = info.get("crs") or meta.get("crs") or ""
+        crs_missing = not str(crs_val).strip() or str(crs_val).strip().lower() in ("unspecified", "not recorded", "none")
+        warnings = list(info.get("warnings") or [])
+        if crs_missing:
+            warnings.append(
+                "CRS is not recorded in the CSV header — pit outlines cannot be placed on a map until CRS (e.g. EPSG code) is specified."
+            )
         lines = [
             f"GeoSuite -> PitOpt handoff inspection for '{project_name}':",
             f"  Source CSV: {p}",
             f"  Rows: {info.get('rows')}",
-            f"  CRS: {info.get('crs') or meta.get('crs') or 'unspecified'}",
+            f"  CRS: {crs_val if not crs_missing else 'unspecified'}",
             f"  Vertical datum: {info.get('vertical_datum') or meta.get('vertical_datum') or 'unspecified'}",
             f"  Guessed columns: {info.get('guess')}",
             f"  Spacing: {info.get('spacing')}",
@@ -493,8 +758,8 @@ class PitOptCommands:
         if surface_path:
             s_info = onboard.inspect_file(Path(surface_path).resolve())
             lines.append(f"  Surface: {surface_path} ({s_info.get('format')}, extent={s_info.get('extent')})")
-        if info.get("warnings"):
-            lines.append("  Warnings: " + "; ".join(info["warnings"]))
+        if warnings:
+            lines.append("  Warnings: " + "; ".join(warnings))
         return "\n".join(lines)
 
     def create_project_from_geosuite_csv(self, csv_path: str, project_name: str, **answers) -> str:
@@ -511,14 +776,14 @@ commands = PitOptCommands()
 session = commands.session
 
 
-@mcp.tool()
+@_mcp_tool
 def load_project(config_path: str) -> str:
     """Load a pitopt project YAML (see projects/example_tin/project.yaml) and report the
     resolved parameters, including the derived marginal cutoff grade."""
     return commands.load_project(config_path)
 
 
-@mcp.tool()
+@_mcp_tool
 def set_product_price(product_name: str, price: float) -> str:
     """Override one product's price, keeping every other parameter as
     loaded. The usual way to run a price-sensitivity case without editing
@@ -526,7 +791,7 @@ def set_product_price(product_name: str, price: float) -> str:
     return commands.set_product_price(product_name, price)
 
 
-@mcp.tool()
+@_mcp_tool
 def set_costs(
     mining_cost_per_volume: float | None = None,
     mining_cost_per_tonne: float | None = None,
@@ -544,47 +809,47 @@ def set_costs(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def set_slope(overall_angle_deg: float, max_bench_levels: int | None = None) -> str:
     """Override the overall slope angle. Leave max_bench_levels unset so
     the precedence template is sized from the block shape."""
     return commands.set_slope(overall_angle_deg, max_bench_levels=max_bench_levels)
 
 
-@mcp.tool()
+@_mcp_tool
 def set_revenue_factors(revenue_factors: list[float]) -> str:
     """Set the revenue factors for the nested shells. RF 1.0 is the
     ultimate pit at the planning price; include it to get one."""
     return commands.set_revenue_factors(revenue_factors)
 
 
-@mcp.tool()
+@_mcp_tool
 def validate_loaded_project() -> str:
     """Run pre-flight validation on the currently loaded project without running the solver."""
     return commands.validate_loaded_project()
 
 
-@mcp.tool()
+@_mcp_tool
 def run_pit_optimization() -> str:
     """Solve every revenue-factor shell for the loaded project and write
     the DXF pit surface, CSV block model and pit-by-pit report."""
     return commands.run_pit_optimization()
 
 
-@mcp.tool()
+@_mcp_tool
 def get_pit_report() -> str:
     """Return the pit-by-pit table from the most recent run."""
     return commands.get_pit_report()
 
 
-@mcp.tool()
+@_mcp_tool
 def get_bench_summary() -> str:
     """Per-bench breakdown of the ultimate pit: blocks, ore and waste
     tonnes, and mill grade by elevation."""
     return commands.get_bench_summary()
 
 
-@mcp.tool()
+@_mcp_tool
 def build_detail_design(
     bench_height: float | None = None,
     berm_width_m: float | None = None,
@@ -602,7 +867,7 @@ def build_detail_design(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def reblock_model(
     source: str,
     target_dx: float,
@@ -614,8 +879,10 @@ def reblock_model(
     size_cols: list[str] | None = None,
     parent: list[float] | None = None,
     grades: list[str] | None = None,
+    grade_bases: dict[str, str] | None = None,
     categories: list[str] | None = None,
     density: str | None = None,
+    unestimated_action: str = "reject",
     out_dir: str | None = None,
     name: str = "model",
     write_surface: bool = False,
@@ -632,21 +899,23 @@ def reblock_model(
         size_cols=size_cols,
         parent=parent,
         grades=grades,
+        grade_bases=grade_bases,
         categories=categories,
         density=density,
+        unestimated_action=unestimated_action,
         out_dir=out_dir,
         name=name,
         write_surface=write_surface,
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def audit_provenance() -> str:
     """Audit parameter provenance (input/terukur/asumsi) and run fingerprint for the loaded project."""
     return commands.audit_provenance()
 
 
-@mcp.tool()
+@_mcp_tool
 def set_reserve_filter(
     include_classes: list[str] | None = None,
     ore_domains: list[str] | None = None,
@@ -662,24 +931,29 @@ def set_reserve_filter(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def get_reserve_statement() -> str:
     """Return the JORC/KCMI Mineral Reserve Statement (Proved/Probable) and Resource Reconciliation."""
     return commands.get_reserve_statement()
 
 
-@mcp.tool()
-def import_geosuite_resource_csv(csv_path: str, project_name: str, surface_path: str | None = None) -> str:
+@_mcp_tool
+def import_geosuite_resource_csv(
+    csv_path: str, project_name: str, surface_path: str | None = None, grade_col: str | None = None
+) -> str:
     """Inspect a GeoSuite Resource CSV export (including # CRS: metadata) for PitOpt handoff."""
-    return commands.import_geosuite_resource_csv(csv_path, project_name, surface_path=surface_path)
+    return commands.import_geosuite_resource_csv(
+        csv_path, project_name, surface_path=surface_path, grade_col=grade_col
+    )
 
 
-@mcp.tool()
+@_mcp_tool
 def create_project_from_geosuite_csv(
     csv_path: str,
     project_name: str,
     projects_dir: str | None = None,
     surface_path: str | None = None,
+    source_sha256: str | None = None,
     product_name: str | None = None,
     grade_col: str | None = None,
     grade_unit: str | None = None,
@@ -714,6 +988,7 @@ def create_project_from_geosuite_csv(
         project_name,
         projects_dir=projects_dir,
         surface_path=surface_path,
+        source_sha256=source_sha256,
         product_name=product_name,
         grade_col=grade_col,
         grade_unit=grade_unit,
@@ -738,7 +1013,7 @@ def create_project_from_geosuite_csv(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def get_pit_images():
     """Show the solved pit as PNG images in the chat: pushbacks in section and in plan view."""
     try:

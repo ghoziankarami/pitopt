@@ -72,6 +72,14 @@ MAX_JSON_BODY = 256 * 1024
 class PayloadTooLarge(Exception):
     """Raised when Content-Length exceeds the configured request limit."""
 
+
+class _GeoSuiteNeedsInput(ValueError):
+    """HTTP 400 carrying structured missing questions from GeoSuite handoff."""
+
+    def __init__(self, message: str, questions: list[str]) -> None:
+        super().__init__(message)
+        self.questions = questions
+
 DEMO_REPO_URL = "https://github.com/ghoziankarami/pitopt"
 
 # In demo mode, every POST is refused except these — the bench-design screens stay interactive (they
@@ -118,8 +126,11 @@ class App:
         self.projects_dir = self.root / "projects"
         self.jobs: dict[str, Job] = {}
         self.lock = threading.Lock()
+        self._promote_lock = threading.RLock()
         self.running: Job | None = None
         self._blocks: dict = {}
+        self._geosuite_staging = self.root / ".geosuite-staging"
+        self._geosuite_uploads: dict[str, dict] = {}
         self.design = DesignService(self)
         # hostnames a trusted reverse proxy may present in Host/Origin, in addition to loopback —
         # see Handler._guard. Never trust this for anything but that header check.
@@ -141,6 +152,13 @@ class App:
             scenarios = []
             title = folder.name
             order = 100
+            meta: dict[str, str | None] = {
+                "commodity": None,
+                "domain": None,
+                "revision": None,
+                "crs": None,
+                "source_sha256": None,
+            }
             for yml in sorted(p for p in folder.glob("*.yaml") if not p.name.startswith(".")):
                 try:
                     raw = yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
@@ -148,22 +166,40 @@ class App:
                     continue
                 if "block_model" not in raw:
                     continue
-                info = raw.get("project", {}) or {}
+                info = raw.get("project") if isinstance(raw.get("project"), dict) else {}
                 title = info.get("title", title)
                 order = info.get("order", order)
-                results = self.results_path(folder.name, yml.stem, raw, yml)
-                status = self.result_status(folder.name, yml.stem) if results and results.exists() else {"status": "missing", "reason": None}
+                econ_raw = raw.get("economics") if isinstance(raw.get("economics"), dict) else {}
+                prods = econ_raw.get("products") if isinstance(econ_raw.get("products"), list) else []
+                if meta["commodity"] is None and prods and isinstance(prods[0], dict) and prods[0].get("name"):
+                    meta["commodity"] = str(prods[0]["name"])
+                prov_raw = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
+                gs_src = prov_raw.get("geosuite.source") if isinstance(prov_raw.get("geosuite.source"), dict) else {}
+                if meta["domain"] is None and gs_src.get("domain"):
+                    meta["domain"] = str(gs_src["domain"])
+                if meta["revision"] is None and gs_src.get("revision") is not None:
+                    meta["revision"] = str(gs_src["revision"])
+                if meta["source_sha256"] is None and gs_src.get("sha256"):
+                    meta["source_sha256"] = str(gs_src["sha256"])
+                bm_raw = raw.get("block_model") if isinstance(raw.get("block_model"), dict) else {}
+                if meta["crs"] is None and bm_raw.get("crs"):
+                    meta["crs"] = str(bm_raw["crs"])
+                with self._promote_lock:
+                    results = self.results_path(folder.name, yml.stem, raw, yml)
+                    exists = bool(results and results.exists())
+                    status = self.result_status(folder.name, yml.stem) if exists else {"status": "missing", "reason": None}
+                    run_at = self._run_at(results) if exists else None
                 scenarios.append({
                     "id": yml.stem, "name": info.get("name", yml.stem),
                     "label": info.get("scenario", yml.stem),
-                    "has_results": bool(results and results.exists() and status["status"] != "stale"),
+                    "has_results": bool(exists and status["status"] != "stale"),
                     "freshness": status,
-                    "run_at": self._run_at(results),
+                    "run_at": run_at,
                 })
             if scenarios:
                 kind = "sample" if folder.name in {"openpit_gold", "openpit_nickel", "porphyry_synthetic", "tutorial_marvin", "example_tin"} else "user"
                 out.append({"id": folder.name, "title": title, "kind": kind, "scenarios": scenarios,
-                            "_key": (bool((folder / "raw").exists()), order, folder.name)})
+                            **meta, "_key": (bool((folder / "raw").exists()), order, folder.name)})
         # `project.order` (lower first) picks the default; projects holding raw client data (raw/) go last
         out.sort(key=lambda p: p["_key"])
         for p in out:
@@ -190,27 +226,29 @@ class App:
         return self._inside(out / f"{name}_results.json")
 
     def result_status(self, project: str, scenario: str) -> dict:
-        path = self.results_path(project, scenario)
-        if not path or not path.exists():
-            return {"status": "missing", "reason": None}
-        try:
-            doc = json.loads(path.read_text())
-            if not doc.get("meta", {}).get("input_identity"):
-                return {"status": "unverified", "reason": "Run lama belum memiliki fingerprint. Jalankan ulang untuk memverifikasi hasil."}
-            return freshness(doc, self.config_for(project, scenario))
-        except (OSError, ValueError, TypeError) as exc:
-            return {"status": "stale", "reason": f"Hasil/input tidak dapat diverifikasi: {exc}"}
+        with self._promote_lock:
+            path = self.results_path(project, scenario)
+            if not path or not path.exists():
+                return {"status": "missing", "reason": None}
+            try:
+                doc = json.loads(path.read_text())
+                if not doc.get("meta", {}).get("input_identity"):
+                    return {"status": "unverified", "reason": "Run lama belum memiliki fingerprint. Jalankan ulang untuk memverifikasi hasil."}
+                return freshness(doc, self.config_for(project, scenario))
+            except (OSError, ValueError, TypeError) as exc:
+                return {"status": "stale", "reason": f"Hasil/input tidak dapat diverifikasi: {exc}"}
 
     def read_results(self, project: str, scenario: str, require_current: bool = False) -> dict:
-        path = self.results_path(project, scenario)
-        if not path or not path.exists():
-            raise FileNotFoundError("belum ada hasil untuk skenario ini")
-        status = self.result_status(project, scenario)
-        if status["status"] == "stale" or (require_current and status["status"] != "current"):
-            raise StaleResults(status["reason"])
-        doc = json.loads(path.read_text())
-        doc["freshness"] = status
-        return doc
+        with self._promote_lock:
+            path = self.results_path(project, scenario)
+            if not path or not path.exists():
+                raise FileNotFoundError("belum ada hasil untuk skenario ini")
+            status = self.result_status(project, scenario)
+            if status["status"] == "stale" or (require_current and status["status"] != "current"):
+                raise StaleResults(status["reason"])
+            doc = json.loads(path.read_text())
+            doc["freshness"] = status
+            return doc
 
     def output_dir(self, project: str, scenario: str) -> tuple[Path, str]:
         raw, yml = self.load_raw(project, scenario)
@@ -350,7 +388,10 @@ class App:
                 stored = json.loads((staging / f"{name}_results.json").read_text())
                 if freshness(stored, self.config_for(project, target_id))["status"] != "current":
                     raise StaleResults("Input atau konfigurasi berubah selama run; hasil sebelumnya tetap dipertahankan.")
-                promote(staging, out_dir, name, real_directory)
+                with self._promote_lock:
+                    promote(staging, out_dir, name, real_directory)
+                    with self.lock:
+                        self._blocks.clear()
                 job.status = "done"
             except Cancelled:
                 job.status = "cancelled"
@@ -457,27 +498,30 @@ class App:
     def block_table(self, project: str, scenario: str):
         import pandas as pd
 
-        self.read_results(project, scenario, require_current=True)
-        out_dir, name = self.output_dir(project, scenario)
-        csv = out_dir / f"{name}_blocks.csv"
-        if not csv.exists():
-            raise FileNotFoundError("belum ada hasil run untuk skenario ini")
-        key = (str(csv), csv.stat().st_mtime)
-        with self.lock:
-            if self._blocks.get("k") == key:
-                return self._blocks["t"]
-        df = pd.read_csv(csv)
-        for c, cd in (("x", "dx"), ("y", "dy"), ("z", "dz")):
-            step = float(df[cd].iloc[0])
-            df[f"i{c}"] = np.round((df[c] - df[c].min()) / step).astype(int)
-        df["iz"] = df["iz"].max() - df["iz"]                      # 0 = top bench
-        with self.lock:
-            self._blocks = {"k": key, "t": df}
-        return df
+        with self._promote_lock:
+            self.read_results(project, scenario, require_current=True)
+            out_dir, name = self.output_dir(project, scenario)
+            csv = out_dir / f"{name}_blocks.csv"
+            if not csv.exists():
+                raise FileNotFoundError("belum ada hasil run untuk skenario ini")
+            st = csv.stat()
+            key = (str(csv), st.st_mtime_ns, st.st_size, st.st_ino)
+            with self.lock:
+                if self._blocks.get("k") == key:
+                    return self._blocks["t"]
+            df = pd.read_csv(csv)
+            for c, cd in (("x", "dx"), ("y", "dy"), ("z", "dz")):
+                step = float(df[cd].iloc[0])
+                df[f"i{c}"] = np.round((df[c] - df[c].min()) / step).astype(int)
+            df["iz"] = df["iz"].max() - df["iz"]                      # 0 = top bench
+            with self.lock:
+                self._blocks = {"k": key, "t": df}
+            return df
 
     def block_meta(self, project: str, scenario: str) -> dict:
-        df = self.block_table(project, scenario)
-        results = json.loads(self.results_path(project, scenario).read_text())
+        with self._promote_lock:
+            df = self.block_table(project, scenario)
+            results = json.loads(self.results_path(project, scenario).read_text())
         grade_cols = [c for c in [p["grade_col"] for p in results["params"]["economics"]["products"]] if c in df.columns]
         attrs = []
         for c, label in [(g, f"Kadar {g}") for g in grade_cols] + [("value", "Nilai blok (USD)"), ("rock_tonnes", "Tonase batuan (t)"), ("ore_tonnes", "Tonase umpan (t)")]:
@@ -527,8 +571,9 @@ class App:
         """Every block as grid indices plus one attribute, for the 3D Studio's block layer."""
         import pandas as pd
 
-        df = self.block_table(project, scenario)
-        meta = self.block_meta(project, scenario)
+        with self._promote_lock:
+            df = self.block_table(project, scenario)
+            meta = self.block_meta(project, scenario)
         if attr not in {a["key"] for a in meta["attrs"]}:
             raise ValueError(f"atribut tidak ada: {attr}")
         values = df[attr]
@@ -543,6 +588,372 @@ class App:
                 "values": [round(x, 4) if ok else None for x, ok in zip(v.tolist(), np.isfinite(v).tolist())]}
 
     # ── bring your own data ──
+    # ── GeoSuite audit handoff (WP-43) ──
+    _GEOSUITE_ALLOWED_ANSWERS = frozenset({
+        "product_name", "grade_unit", "price", "price_unit", "currency", "cost_basis",
+        "mining_cost", "processing_cost", "rehabilitation_cost", "selling_cost", "royalty_rate",
+        "mining_recovery", "dilution", "plant_recovery", "density", "overall_slope_deg",
+        "ore_capacity", "periods", "discount_rate", "unestimated_action",
+    })
+    _GEOSUITE_PROFILE_ALLOWED_KEYS = frozenset({
+        "currency", "cost_basis", "mining_cost", "processing_cost", "rehabilitation_cost",
+        "selling_cost", "royalty_rate", "mining_recovery", "dilution", "price", "price_unit",
+        "plant_recovery", "overall_slope_deg", "discount_rate", "periods", "ore_capacity",
+    })
+    _GEOSUITE_INT_KEYS = frozenset({"periods"})
+    _GEOSUITE_FLOAT_KEYS = frozenset({
+        "price", "mining_cost", "processing_cost", "rehabilitation_cost", "selling_cost",
+        "royalty_rate", "mining_recovery", "dilution", "plant_recovery", "density",
+        "overall_slope_deg", "ore_capacity", "discount_rate",
+    })
+
+    def _resolve_geosuite_upload(self, upload_id: str) -> tuple[Path, dict]:
+        if not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+            raise ValueError("upload_id tidak valid")
+        with self.lock:
+            entry = self._geosuite_uploads.get(upload_id)
+        if not entry:
+            raise FileNotFoundError("sesi unggahan GeoSuite tidak ditemukan atau sudah dibatalkan")
+        raw_path = Path(entry["path"])
+        raw_dir = Path(entry["dir"]) if entry.get("dir") else None
+        if raw_path.is_symlink() or (raw_dir is not None and raw_dir.is_symlink()):
+            raise FileNotFoundError("berkas unggahan sementara tidak valid")
+        staged = self._inside(raw_path, base=self._geosuite_staging)
+        if not staged.is_file():
+            raise FileNotFoundError("berkas unggahan sementara tidak ditemukan")
+        return staged, entry
+
+    def geosuite_preview(self, upload_id: str, grade_col: str | None = None) -> dict:
+        from ..geosuite_handoff import preview_geosuite
+
+        staged, _entry = self._resolve_geosuite_upload(upload_id)
+        if grade_col is not None and not isinstance(grade_col, str):
+            raise ValueError("grade_col tidak valid")
+        col = grade_col.strip() if grade_col else None
+        return preview_geosuite(staged, grade_col=col or None)
+
+    def _validate_profile_ref(self, profile_id: object) -> tuple[str, str]:
+        if not isinstance(profile_id, dict):
+            raise ValueError("profile_id tidak valid")
+        proj = profile_id.get("project")
+        scen = profile_id.get("scenario")
+        if not isinstance(proj, str) or not isinstance(scen, str):
+            raise ValueError("profile_id wajib berisi project dan scenario teks")
+        proj, scen = proj.strip(), scen.strip()
+        if (
+            not proj
+            or not scen
+            or proj.startswith(".")
+            or scen.startswith(".")
+            or "/" in proj
+            or "\\" in proj
+            or "/" in scen
+            or "\\" in scen
+        ):
+            raise ValueError("profile_id tidak boleh berisi path")
+        self._inside(self.projects_dir / proj / f"{scen}.yaml", base=self.projects_dir)
+        return proj, scen
+
+    def geosuite_profile(self, body: dict) -> dict:
+        from ..geosuite_handoff import preview_geosuite
+        from . import onboard
+
+        upload_id = body.get("upload_id")
+        if not isinstance(upload_id, str):
+            raise ValueError("upload_id tidak valid")
+        proj, scen = self._validate_profile_ref({"project": body.get("project"), "scenario": body.get("scenario")})
+        grade_col = body.get("grade_col")
+        if grade_col is not None and not isinstance(grade_col, str):
+            raise ValueError("grade_col tidak valid")
+        unest = body.get("unestimated_action")
+        if unest not in (None, ""):
+            if not isinstance(unest, str) or unest.strip() not in {"drop", "zero_waste"}:
+                raise ValueError("unestimated_action tidak valid")
+            unest = unest.strip()
+        else:
+            unest = None
+        staged, _entry = self._resolve_geosuite_upload(upload_id)
+        preview = dict(preview_geosuite(staged, grade_col=(grade_col.strip() if grade_col else None) or None))
+        if unest is not None:
+            preview["unestimated_action"] = unest
+        raw, _yml = self.load_raw(proj, scen)
+        proj_info = raw.get("project") if isinstance(raw.get("project"), dict) else {}
+        label = str(proj_info.get("scenario") or scen)
+        title = str(proj_info.get("title") or proj)
+        cfg = self.config_for(proj, scen)
+        return onboard.compare_project_profile(
+            cfg, preview, project_id=proj, scenario_id=scen, scenario_label=label, project_title=title
+        )
+
+    def geosuite_cancel(self, upload_id: str | None = None, surface_upload_id: str | None = None) -> dict:
+        removed: list[str] = []
+        for uid in (upload_id, surface_upload_id):
+            if not uid:
+                continue
+            if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{32}", uid):
+                raise ValueError("upload_id tidak valid")
+            with self.lock:
+                entry = self._geosuite_uploads.pop(uid, None)
+            if entry:
+                try:
+                    if entry.get("dir"):
+                        resolved_dir = self._inside(Path(entry["dir"]), base=self._geosuite_staging)
+                        shutil.rmtree(resolved_dir, ignore_errors=True)
+                    else:
+                        resolved = self._inside(Path(entry["path"]), base=self._geosuite_staging)
+                        resolved.unlink(missing_ok=True)
+                except PermissionError:
+                    pass
+                removed.append(uid)
+        return {"ok": True, "removed": removed}
+
+    def geosuite_handoff_claim(self, token: str | None = None) -> dict:
+        """Atomically claim one unexpired GeoSuite Desktop v1 handoff transfer into WP-43 staging."""
+        import stat
+
+        from ..geosuite_handoff import is_geosuite_audit_csv, preview_geosuite
+        from . import onboard
+
+        if token is not None:
+            if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+                raise ValueError("token handoff tidak valid")
+
+        def _safe_mtime(p: Path) -> float:
+            try:
+                return p.stat().st_mtime
+            except OSError:
+                return float("inf")
+
+        with self.lock:
+            handoff_parent = self.root / ".handoff"
+            hdir = self.root / onboard.HANDOFF_DIR_REL
+            if handoff_parent.is_symlink() or hdir.is_symlink():
+                raise PermissionError("folder handoff tidak boleh berupa symlink")
+            if not hdir.is_dir():
+                return {"claimed": False}
+            onboard.purge_expired_handoffs(self.root)
+            meta_path: Path | None = None
+            if token is not None:
+                cand = hdir / f"{token}.json"
+                if cand.is_file() and not cand.is_symlink():
+                    meta_path = cand
+            else:
+                cands = [
+                    p for p in hdir.glob("*.json")
+                    if p.name != "capability.json" and not p.is_symlink() and re.fullmatch(r"[0-9a-f]{32}", p.stem)
+                ]
+                cands.sort(key=_safe_mtime)
+                meta_path = cands[0] if cands else None
+            if meta_path is None:
+                return {"claimed": False}
+            tok = meta_path.stem
+            claiming = hdir / f"{tok}.claiming"
+            try:
+                os.replace(meta_path, claiming)
+            except FileNotFoundError:
+                return {"claimed": False}
+
+        staged_dir: Path | None = None
+        paired_csv: Path | None = hdir / f"{tok}.csv"
+        moved_csv = False
+        try:
+            meta = json.loads(claiming.read_text(encoding="utf-8"))
+            if (
+                not isinstance(meta, dict)
+                or type(meta.get("protocol")) is not int
+                or meta.get("protocol") != onboard.HANDOFF_VERSION
+            ):
+                raise ValueError("protokol handoff tidak didukung")
+            csv_name = meta.get("file")
+            if not isinstance(csv_name, str) or csv_name != f"{tok}.csv":
+                raise ValueError("metadata handoff tidak valid")
+            src_csv = hdir / csv_name
+            paired_csv = src_csv
+            try:
+                st = os.lstat(src_csv)
+            except OSError:
+                return {"claimed": False}
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("berkas handoff harus berupa file biasa")
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                raise PermissionError("berkas handoff bukan milik pengguna ini")
+            if st.st_size <= 0 or st.st_size > MAX_UPLOAD:
+                raise ValueError(f"ukuran berkas handoff harus 1 B – {MAX_UPLOAD} B")
+            original = onboard.safe_name(str(meta.get("original_name") or "model.csv"))
+            if not original.lower().endswith(".csv"):
+                original = "model.csv"
+            self._geosuite_staging.mkdir(parents=True, exist_ok=True)
+            uid = uuid.uuid4().hex
+            staged_dir = self._inside(self._geosuite_staging / uid, base=self._geosuite_staging)
+            staged_dir.mkdir(parents=True, exist_ok=True)
+            staged = self._inside(staged_dir / original, base=staged_dir)
+            shutil.move(str(src_csv), str(staged))
+            moved_csv = True
+            is_audit = is_geosuite_audit_csv(staged)
+            if not is_audit:
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                staged_dir = None
+                raise ValueError("berkas handoff bukan CSV audit GeoSuite")
+            preview = preview_geosuite(staged)
+            json.dumps(preview, allow_nan=False)
+            size_bytes = staged.stat().st_size
+            with self.lock:
+                self._geosuite_uploads[uid] = {
+                    "path": str(staged),
+                    "dir": str(staged_dir),
+                    "original_name": original,
+                    "created_at": time.time(),
+                }
+            return {
+                "claimed": True,
+                "token": tok,
+                "upload_id": uid,
+                "file_name": original,
+                "bytes": size_bytes,
+                "is_geosuite_audit": True,
+                "preview": preview,
+            }
+        except Exception:
+            if not moved_csv and paired_csv is not None and not paired_csv.is_symlink():
+                paired_csv.unlink(missing_ok=True)
+            if staged_dir is not None:
+                shutil.rmtree(staged_dir, ignore_errors=True)
+            raise
+        finally:
+            claiming.unlink(missing_ok=True)
+
+    def geosuite_create(self, body: dict) -> dict:
+        from ..geosuite_handoff import NeedsInput, SourceChangedError, create_project
+        from . import onboard
+
+        upload_id = body.get("upload_id")
+        if not isinstance(upload_id, str):
+            raise ValueError("upload_id tidak valid")
+        raw_sha = body.get("source_sha256")
+        if not isinstance(raw_sha, str) or not raw_sha.strip():
+            raise ValueError("source_sha256 wajib disertakan dari hasil pratinjau")
+        source_sha256 = raw_sha.strip()
+        raw_name = body.get("project_name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError("nama proyek wajib diisi")
+        if "\r" in raw_name or "\n" in raw_name:
+            raise ValueError("nama proyek tidak boleh mengandung baris baru")
+        project_name = raw_name.strip()
+        slug = onboard.slugify(project_name)
+
+        raw_answers = body.get("answers")
+        if not isinstance(raw_answers, dict):
+            raise ValueError("answers harus berupa objek JSON")
+        unknown = sorted(set(raw_answers) - self._GEOSUITE_ALLOWED_ANSWERS)
+        if unknown:
+            raise ValueError(f"Kunci answers tidak diizinkan: {', '.join(unknown)}")
+
+        kwargs: dict = {}
+        for k, v in raw_answers.items():
+            if v is None or (isinstance(v, str) and not v.strip()):
+                continue
+            if k in self._GEOSUITE_INT_KEYS:
+                if isinstance(v, bool):
+                    raise ValueError(f"{k} tidak valid")
+                fv = float(v)
+                if not math.isfinite(fv):
+                    raise ValueError(f"{k} harus berupa angka finit")
+                if not fv.is_integer():
+                    raise ValueError(f"{k} harus berupa bilangan bulat")
+                kwargs[k] = int(fv)
+            elif k in self._GEOSUITE_FLOAT_KEYS:
+                if isinstance(v, bool):
+                    raise ValueError(f"{k} tidak valid")
+                fv = float(v)
+                if not math.isfinite(fv):
+                    raise ValueError(f"{k} harus berupa angka finit")
+                kwargs[k] = fv
+            else:
+                if not isinstance(v, str):
+                    raise ValueError(f"{k} harus berupa teks")
+                kwargs[k] = v.strip()
+
+        grade_col = body.get("grade_col")
+        if grade_col is not None:
+            if not isinstance(grade_col, str):
+                raise ValueError("grade_col tidak valid")
+            if grade_col.strip():
+                kwargs["grade_col"] = grade_col.strip()
+
+        surface_uid = body.get("surface_upload_id")
+        if surface_uid not in (None, "") and not isinstance(surface_uid, str):
+            raise ValueError("surface_upload_id tidak valid")
+
+        profile_ref: tuple[str, str] | None = None
+        approved_keys: list[str] = []
+        raw_profile_id = body.get("profile_id")
+        if raw_profile_id is not None:
+            profile_ref = self._validate_profile_ref(raw_profile_id)
+            self.load_raw(*profile_ref)
+            raw_keys = body.get("approved_profile_keys")
+            if raw_keys is not None:
+                if not isinstance(raw_keys, list) or not all(isinstance(k, str) for k in raw_keys):
+                    raise ValueError("approved_profile_keys harus berupa daftar teks")
+                unknown_prof = sorted(set(raw_keys) - self._GEOSUITE_PROFILE_ALLOWED_KEYS)
+                if unknown_prof:
+                    raise ValueError(f"Kunci profil tidak diizinkan: {', '.join(unknown_prof)}")
+                approved_keys = sorted(set(raw_keys))
+
+        # Serialize duplicate check, publish, and staging cleanup so concurrent requests cannot nest folders.
+        with self._promote_lock:
+            staged, entry = self._resolve_geosuite_upload(upload_id)
+            target_dir = self._inside(self.projects_dir / slug)
+            if target_dir.exists():
+                raise FileExistsError(f"Proyek '{project_name}' sudah ada ({slug}). Pilih nama baru agar versi lama tetap utuh.")
+            surface_path: str | None = None
+            if surface_uid not in (None, ""):
+                s_path, _ = self._resolve_geosuite_upload(surface_uid)
+                surface_path = str(s_path)
+
+            self.projects_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                yaml_path, summary = create_project(
+                    str(staged),
+                    project_name,
+                    projects_dir=str(self.projects_dir),
+                    surface_path=surface_path,
+                    source_sha256=source_sha256,
+                    **kwargs,
+                )
+            except SourceChangedError as exc:
+                raise StaleResults(str(exc)) from exc
+            except NeedsInput as exc:
+                raise _GeoSuiteNeedsInput(str(exc), exc.questions) from exc
+
+            if profile_ref is not None:
+                tmp_yaml = yaml_path.with_name(f".{yaml_path.name}.{uuid.uuid4().hex[:8]}.tmp")
+                try:
+                    new_raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+                    prov = dict(new_raw.get("provenance") or {})
+                    prov["geosuite.profile"] = {
+                        "source": "input",
+                        "ref": f"Approved from local scenario {profile_ref[0]}/{profile_ref[1]}",
+                        "keys": approved_keys,
+                    }
+                    new_raw["provenance"] = prov
+                    tmp_yaml.write_text(yaml.safe_dump(new_raw, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                    os.replace(tmp_yaml, yaml_path)
+                except Exception:
+                    tmp_yaml.unlink(missing_ok=True)
+                    shutil.rmtree(yaml_path.parent, ignore_errors=True)
+                    raise
+                finally:
+                    tmp_yaml.unlink(missing_ok=True)
+
+            self.geosuite_cancel(upload_id, surface_uid if surface_uid else None)
+        return {
+            "project": yaml_path.parent.name,
+            "scenario": yaml_path.stem,
+            "title": project_name,
+            "file_name": entry.get("original_name"),
+            "summary": summary,
+        }
+
     def create_project(self, spec: dict) -> dict:
         from ..config import ProjectConfig
         from . import onboard
@@ -615,50 +1026,52 @@ class App:
 
     # ── sections ──
     def section(self, project: str, scenario: str, p1: tuple[float, float], p2: tuple[float, float], layers: list[str]) -> dict:
-        self.read_results(project, scenario, require_current=True)
-        out_dir, name = self.output_dir(project, scenario)
-        data = np.load(out_dir / f"{name}_surfaces.npz")
-        xs, ys = data["xs"].astype(float), data["ys"].astype(float)
-        cell = float(xs[1] - xs[0])
-        coords = (*p1, *p2)
-        if not np.isfinite(coords).all():
-            raise ValueError("section coordinates must be finite")
-        length = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
-        if not np.isfinite(length) or length / cell > 4095:
-            raise ValueError("section is too long; use endpoints within 4,095 cells")
-        n = max(2, int(length / cell) + 1)
-        px = np.linspace(p1[0], p2[0], n)
-        py = np.linspace(p1[1], p2[1], n)
-        ix = (px - xs[0]) / cell
-        iy = (py - ys[0]) / cell
+        with self._promote_lock:
+            self.read_results(project, scenario, require_current=True)
+            out_dir, name = self.output_dir(project, scenario)
+            data = np.load(out_dir / f"{name}_surfaces.npz")
+            xs, ys = data["xs"].astype(float), data["ys"].astype(float)
+            cell = float(xs[1] - xs[0])
+            coords = (*p1, *p2)
+            if not np.isfinite(coords).all():
+                raise ValueError("section coordinates must be finite")
+            length = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+            if not np.isfinite(length) or length / cell > 4095:
+                raise ValueError("section is too long; use endpoints within 4,095 cells")
+            n = max(2, int(length / cell) + 1)
+            px = np.linspace(p1[0], p2[0], n)
+            py = np.linspace(p1[1], p2[1], n)
+            ix = (px - xs[0]) / cell
+            iy = (py - ys[0]) / cell
 
-        def sample(a: np.ndarray) -> list:
-            a = a.astype(float)
-            valid = np.isfinite(a)
-            filled = np.where(valid, a, 0.0)
-            v = map_coordinates(filled, [ix, iy], order=1, mode="nearest")
-            w = map_coordinates(valid.astype(float), [ix, iy], order=1, mode="nearest")
-            out = np.where(w > 0.99, v, np.nan)
-            return [None if not np.isfinite(t) else round(float(t), 2) for t in out]
+            def sample(a: np.ndarray) -> list:
+                a = a.astype(float)
+                valid = np.isfinite(a)
+                filled = np.where(valid, a, 0.0)
+                v = map_coordinates(filled, [ix, iy], order=1, mode="nearest")
+                w = map_coordinates(valid.astype(float), [ix, iy], order=1, mode="nearest")
+                out = np.where(w > 0.99, v, np.nan)
+                return [None if not np.isfinite(t) else round(float(t), 2) for t in out]
 
-        series = {"topo": sample(data["topo"]), "optimiser": sample(data["optimiser"])}
-        for layer in layers:
-            if layer in data.files:
-                series[layer] = sample(data[layer])
-        return {"distance": [round(float(d), 2) for d in np.linspace(0, length, n)], "length": length,
-                "cell": cell, "series": series, "available": [f for f in data.files if f not in ("xs", "ys")]}
+            series = {"topo": sample(data["topo"]), "optimiser": sample(data["optimiser"])}
+            for layer in layers:
+                if layer in data.files:
+                    series[layer] = sample(data[layer])
+            return {"distance": [round(float(d), 2) for d in np.linspace(0, length, n)], "length": length,
+                    "cell": cell, "series": series, "available": [f for f in data.files if f not in ("xs", "ys")]}
 
     # ── package ──
     def package(self, project: str, scenario: str, only: list[str] | None = None) -> bytes:
-        out_dir, name = self.output_dir(project, scenario)
-        self.read_results(project, scenario, require_current=True)
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in sorted(out_dir.glob(f"{name}_*")):
-                if f.suffix in (".npz",) or (only and f.name not in only):
-                    continue
-                zf.write(f, f.name)
-        return buffer.getvalue()
+        with self._promote_lock:
+            out_dir, name = self.output_dir(project, scenario)
+            self.read_results(project, scenario, require_current=True)
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in sorted(out_dir.glob(f"{name}_*")):
+                    if f.suffix in (".npz",) or (only and f.name not in only):
+                        continue
+                    zf.write(f, f.name)
+            return buffer.getvalue()
 
 
 def make_handler(app: App):
@@ -781,18 +1194,80 @@ def make_handler(app: App):
                 staged.unlink(missing_ok=True)
             return {"file": target.name, "bytes": target.stat().st_size, "inspect": info}
 
+        def _geosuite_upload(self, q: dict) -> dict:
+            from ..geosuite_handoff import is_geosuite_audit_csv, preview_geosuite
+            from . import onboard
+
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                raise ValueError(f"ukuran berkas harus 1 B – {MAX_UPLOAD // 2**30} GB")
+            if length > MAX_UPLOAD:
+                raise PayloadTooLarge(f"ukuran berkas harus 1 B – {MAX_UPLOAD // 2**30} GB")
+            original = onboard.safe_name(q.get("name", "model.csv"))
+            suffix = Path(original).suffix.lower()
+            if suffix not in {".csv", ".dxf"}:
+                raise ValueError("hanya berkas .csv atau .dxf yang didukung")
+            app._geosuite_staging.mkdir(parents=True, exist_ok=True)
+            uid = uuid.uuid4().hex
+            staged_dir = app._inside(app._geosuite_staging / uid, base=app._geosuite_staging)
+            staged_dir.mkdir(parents=True, exist_ok=True)
+            staged = app._inside(staged_dir / original, base=staged_dir)
+            left = length
+            try:
+                with staged.open("wb") as f:
+                    while left:
+                        chunk = self.rfile.read(min(1 << 20, left))
+                        if not chunk:
+                            raise ValueError("unggahan terputus")
+                        f.write(chunk)
+                        left -= len(chunk)
+                    f.flush()
+                    os.fsync(f.fileno())
+                is_audit = suffix == ".csv" and is_geosuite_audit_csv(staged)
+                preview = preview_geosuite(staged) if is_audit else None
+                if preview is not None:
+                    json.dumps(preview, allow_nan=False)
+                size_bytes = staged.stat().st_size
+            except Exception:
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                raise
+            if not is_audit and q.get("kind") != "surface":
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                return {
+                    "upload_id": None,
+                    "file_name": original,
+                    "bytes": size_bytes,
+                    "is_geosuite_audit": False,
+                    "preview": None,
+                }
+            with app.lock:
+                app._geosuite_uploads[uid] = {
+                    "path": str(staged),
+                    "dir": str(staged_dir),
+                    "original_name": original,
+                    "created_at": time.time(),
+                }
+            return {
+                "upload_id": uid,
+                "file_name": original,
+                "bytes": size_bytes,
+                "is_geosuite_audit": is_audit,
+                "preview": preview,
+            }
+
         def _design_get(self, route: str, q: dict):
             d, project, scenario = app.design, q.get("project", ""), q.get("scenario", "")
-            if route == "blocks":
-                return d.block_card(project, scenario)
             if route == "job":
                 return d.job(q.get("id", ""), int(q.get("since", 0)))
-            if route == "result":
-                return d.result(project, scenario)
-            if route == "plan":
-                return d.plan(project, scenario, float(q["rl"]) if "rl" in q else None)
-            if route == "section":
-                return d.section(project, scenario, (float(q["x1"]), float(q["y1"])), (float(q["x2"]), float(q["y2"])))
+            with app._promote_lock:
+                if route == "blocks":
+                    return d.block_card(project, scenario)
+                if route == "result":
+                    return d.result(project, scenario)
+                if route == "plan":
+                    return d.plan(project, scenario, float(q["rl"]) if "rl" in q else None)
+                if route == "section":
+                    return d.section(project, scenario, (float(q["x1"]), float(q["y1"])), (float(q["x2"]), float(q["y2"])))
             raise KeyError(f"rute desain tidak dikenal: {route}")
 
         @staticmethod
@@ -881,16 +1356,17 @@ def make_handler(app: App):
                         raise ValueError("demo text parameters are too long")
                 for k, v in params.items():
                     bounded(v, k)
-            if route == "state":
-                return d.state(project, scenario, body.get("params"))
-            if route == "run":
-                job = d.start(project, scenario, body.get("params"))
-                return {"job": job.id}
             if route == "cancel":
                 job = d.cancel(body["id"])
                 return {"id": job.id, "status": job.status}
-            if route == "export":
-                return {"files": d.export(project, scenario, body.get("kinds"))}
+            with app._promote_lock:
+                if route == "state":
+                    return d.state(project, scenario, body.get("params"))
+                if route == "run":
+                    job = d.start(project, scenario, body.get("params"))
+                    return {"job": job.id}
+                if route == "export":
+                    return {"files": d.export(project, scenario, body.get("kinds"))}
             raise KeyError(f"rute desain tidak dikenal: {route}")
 
         # ── routes ──
@@ -925,9 +1401,6 @@ def make_handler(app: App):
                 if url.path == "/api/projects":
                     return self._json(app.list_projects())
                 if url.path == "/api/results":
-                    path = app.results_path(q["project"], q["scenario"])
-                    if not path or not path.exists():
-                        return self._json({"error": "belum ada hasil untuk skenario ini"}, 404)
                     doc = app.read_results(q["project"], q["scenario"])
                     # 3D grids are ~97% of the payload; the 3D view fetches them lazily from /api/grids3d.
                     doc["has_grids3d"] = bool(doc.pop("grids3d", None))
@@ -978,14 +1451,16 @@ def make_handler(app: App):
                     return self._json(app.section(
                         q["project"], q["scenario"], (float(q["x1"]), float(q["y1"])), (float(q["x2"]), float(q["y2"])), layers))
                 if url.path == "/api/runlog":
-                    out_dir, name = app.output_dir(q["project"], q["scenario"])
-                    log = out_dir / f"{name}_run.log"
-                    return self._json({"log": log.read_text().splitlines() if log.exists() else []})
+                    with app._promote_lock:
+                        out_dir, name = app.output_dir(q["project"], q["scenario"])
+                        log = out_dir / f"{name}_run.log"
+                        return self._json({"log": log.read_text().splitlines() if log.exists() else []})
                 if url.path == "/api/download":
-                    app.read_results(q["project"], q["scenario"], require_current=True)
-                    out_dir, name = app.output_dir(q["project"], q["scenario"])
-                    target = app._inside(out_dir / Path(q["file"]).name)
-                    return self._file(target, download=target.name)
+                    with app._promote_lock:
+                        app.read_results(q["project"], q["scenario"], require_current=True)
+                        out_dir, name = app.output_dir(q["project"], q["scenario"])
+                        target = app._inside(out_dir / Path(q["file"]).name)
+                        return self._file(target, download=target.name)
                 if url.path == "/api/package":
                     only = [f for f in q.get("files", "").split(",") if f] or None
                     data = app.package(q["project"], q["scenario"], only)
@@ -1039,7 +1514,19 @@ def make_handler(app: App):
             try:
                 if url.path == "/api/upload":               # raw body, must not be parsed as JSON
                     return self._json(self._upload({k: v[0] for k, v in parse_qs(url.query).items()}))
+                if url.path == "/api/geosuite/upload":
+                    return self._json(self._geosuite_upload({k: v[0] for k, v in parse_qs(url.query).items()}))
                 body = self._body(8 * 1024 * 1024) if url.path == "/api/mcp/reply" else self._body()
+                if url.path == "/api/geosuite/preview":
+                    return self._json(app.geosuite_preview(body.get("upload_id", ""), body.get("grade_col")))
+                if url.path == "/api/geosuite/profile":
+                    return self._json(app.geosuite_profile(body))
+                if url.path == "/api/geosuite/handoff/claim":
+                    return self._json(app.geosuite_handoff_claim(body.get("token")))
+                if url.path == "/api/geosuite/create":
+                    return self._json(app.geosuite_create(body))
+                if url.path == "/api/geosuite/cancel":
+                    return self._json(app.geosuite_cancel(body.get("upload_id"), body.get("surface_upload_id")))
                 if app.demo_mode and url.path in {"/api/design/state", "/api/design/run", "/api/design/cancel"}:
                     if url.path != "/api/design/cancel" and body.get("project") not in app.demo_projects:
                         return self._json({"error": "proyek tidak tersedia di demo publik"}, 404)
@@ -1115,6 +1602,10 @@ def make_handler(app: App):
                 return self._json({"error": "tidak ditemukan"}, 404)
             except PayloadTooLarge as exc:
                 return self._json({"error": str(exc)}, 413)
+            except _GeoSuiteNeedsInput as exc:
+                return self._json({"error": str(exc), "questions": exc.questions}, 400)
+            except FileExistsError as exc:
+                return self._json({"error": str(exc)}, 409)
             except StaleResults as exc:
                 return self._json({"error": str(exc)}, 409)
             except RuntimeError as exc:
@@ -1140,9 +1631,23 @@ class UIServer(ThreadingHTTPServer):
     request_queue_size = 128
 
 
+def _advertise_capability(app: App) -> None:
+    if app.demo_mode:
+        return
+    from .. import __version__
+    from . import onboard
+
+    try:
+        onboard.write_handoff_capability(app.root, __version__)
+    except (OSError, PermissionError):
+        pass
+
+
 def make_server(root: Path, host: str = "127.0.0.1", port: int = 8765) -> UIServer:
     app = App(Path(root))
-    return UIServer((host, port), make_handler(app))
+    server = UIServer((host, port), make_handler(app))
+    _advertise_capability(app)
+    return server
 
 
 def serve(root: str = ".", port: int = 8765, open_browser: bool = True, public_host: str | None = None,
@@ -1162,6 +1667,7 @@ def serve(root: str = ".", port: int = 8765, open_browser: bool = True, public_h
     if not app.projects_dir.is_dir():
         raise SystemExit(f"no projects/ folder under {app.root}")
     server = UIServer(("127.0.0.1", port), make_handler(app))
+    _advertise_capability(app)
     url = f"http://127.0.0.1:{port}/"
     print(f"PitOpt UI  {url}   (root {app.root})   Ctrl+C to stop" + ("   [DEMO — read-only]" if demo_mode else ""))
     if open_browser:

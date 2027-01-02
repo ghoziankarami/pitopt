@@ -93,26 +93,40 @@ function translateCore(core, report, isHtml = false) {
       return isHtml ? encodeEnt(out) : out;
     }
   }
-  if (dKey.includes(" · ")) {                      // "label · status" fragments
-    const parts = dKey.split(" · ");
-    const done = parts.map((p) => dict[p]);
-    if (done.some((d) => d !== undefined)) {
-      let n = 0;
-      const out = parts.map((p, i) => {
-        const cnt = (p.match(/\{#\}/g) || []).length;
-        const mine = dNums.slice(n, n + cnt); n += cnt;
-        const v = done[i] ?? p;
-        let k = 0;
-        return v.replace(/\{#\}/g, () => mine[k++]);
-      }).join(" · ");
-      return isHtml ? encodeEnt(out) : out;
-    }
-  }
   for (const [re, out] of patterns) {
     const m = decoded.match(re);
     if (m) {
       const res = out(...m.slice(1));
       return isHtml ? encodeEnt(res) : res;
+    }
+  }
+  if (dKey.includes(" · ")) {                      // "label · status" fragments
+    const rawParts = decoded.split(" · ");
+    const parts = dKey.split(" · ");
+    let n = 0;
+    let anyHit = false;
+    const translated = parts.map((p, i) => {
+      const cnt = (p.match(/\{#\}/g) || []).length;
+      const mine = dNums.slice(n, n + cnt); n += cnt;
+      const dHit = dict[p];
+      if (dHit !== undefined) {
+        anyHit = true;
+        let k = 0;
+        return dHit.replace(/\{#\}/g, () => mine[k++]);
+      }
+      const raw = rawParts[i];
+      for (const [re, out] of patterns) {
+        const m = raw.match(re);
+        if (m) {
+          anyHit = true;
+          return out(...m.slice(1));
+        }
+      }
+      return raw;
+    });
+    if (anyHit) {
+      const out = translated.join(" · ");
+      return isHtml ? encodeEnt(out) : out;
     }
   }
   if (enValues.has(key) || enValues.has(dKey)) return core;
@@ -134,6 +148,11 @@ const patterns = [
   // text the engine already wrote in English (results.json), possibly with a dangling separator
   [/^((?:smallest shell within .+|maximum (?:average|best|worst)-case NPV|\d+ \(auto: .+\)|\d+ \(set manually\)|\d+ pushbacks.+|no results.+|slope\.overall_angle_deg.+))$/, (n) => n],
   [/^Margin (.+)$/, (n) => `Margin ${n}`],
+  [/^Cutoff (.+)$/, (n) => `Cutoff ${n}`],
+  [/^Terakhir dibuka: (.+)$/, (dt) => `Last opened: ${dt}`],
+  [/^Rev\. (.+)$/, (r) => `Rev. ${r}`],
+  [/^([\d.,]+) t\/m³ \((.+)\)$/, (v, src) => `${v} t/m³ (${dict[src] ?? translateCore(src, false)})`],
+  [/^tidak tersedia \((.+)\)$/, (r) => `unavailable (${dict[r] ?? translateCore(r, false)})`],
   [/^(\w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)?)$/, (n) => n],       // run date in the header: a value, not text
   [/^(\d{1,2}) (Jan|Feb|Mar|Apr|Mei|May|Jun|Jul|Agu|Aug|Sep|Okt|Oct|Nov|Des|Dec) (\d{4})$/, (d, m, y) => `${d} ${{ Mei: "May", Agu: "Aug", Okt: "Oct", Des: "Dec" }[m] || m} ${y}`],
   [/^Jalankan (.+)$/, (n) => `Run ${n}`],
@@ -165,9 +184,14 @@ const patterns = [
   [/^Hasil\/input tidak dapat diverifikasi: (.+)$/, (e) => `Results/inputs could not be verified: ${e}`],
   [/^proyek sumber tidak memiliki skenario: (.+)$/, (p) => `source project has no scenarios: ${p}`],
   [/^rute desain tidak dikenal: (.+)$/, (r) => `unknown design route: ${r}`],
-  [/^(.+) USD\/(\w+) · recovery (.+)%$/, (p, u, r) => `${p} USD/${u} · recovery ${r}%`],
   [/^domain (.+)$/, (d) => `domain ${d}`],
-  [/^rock ([+−-]?[\d.,]+)% · ore ([+−-]?[\d.,]+)% · bench ([\d.,]+) m$/, (r, o, b) => `rock ${r}% · ore ${o}% · bench ${b} m`],
+  [/^rock ([+−-]?[\d.,]+)% · ore ([+−-]?[\d.,]+)% · bench ([\d.,]+) m(?: · NPV raster ([+−-]?[\d.,]+|–) jt(?: ([^\s/]+))?)?$/, (r, o, b, n, c) => `rock ${r}% · ore ${o}% · bench ${b} m${n != null ? ` · raster NPV ${n}M${c ? ` ${c}` : ""}` : ""}`],
+  [/^NPV raster ([+−-]?[\d.,]+|–) jt ([^\s/]+)$/, (n, c) => `raster NPV ${n}M ${c}`],
+  [/^Rekonsiliasi volume memakai fraksi bench desain; jadwal raster memakai ambang in_design ≥ 0,5 \(selisih NPV ([+−-]?[\d.,]+) vs shell\)\. Biaya ramp\/desain detail belum dibuktikan oleh keduanya\.$/, (d) => `Volume reconciliation uses bench-design fractions; the raster schedule uses in_design ≥ 0.5 (NPV diff ${d} vs shell). Detailed ramp/haulage costs are not proved by either.`],
+  [/^Jadwal raster \(in_design ≥ 0,5\)$/, () => "Raster schedule (in_design ≥ 0.5)"],
+  [/^Rekonsiliasi volume memakai fraksi bench desain; jadwal raster memakai ambang in_design ≥ 0,5; biaya ramp\/desain detail belum dibuktikan oleh keduanya\.$/, () => "Volume reconciliation uses bench-design fractions; the raster schedule uses in_design ≥ 0.5; detailed ramp/haulage costs are not proved by either."],
+  [/^Validasi desain detail berstatus BLOKIR pada: (.+)\. Selesaikan sebelum memakai desain ramp\.$/, (c) => `Detailed design validation is BLOCKED on: ${c}. Resolve before using the ramp design.`],
+  [/^([+−-]?[\d.,]+) jt \(([+−-]?[\d.,]+)% vs shell\)$/, (n, p) => `${n}M (${p}% vs shell)`],
   [/^Dibanding shell optimasi, desain bench menggali ([\d.,]+)% (lebih banyak|lebih sedikit) batuan dan ([\d.,]+)% (lebih banyak|lebih sedikit) bijih, dengan nilai ([+−-]?[\d.,]+)%\. (.+)$/, (r, rd, o, od, v, tail) => `Compared with the optimiser shell, the bench design mines ${r}% ${rd === "lebih banyak" ? "more" : "less"} rock and ${o}% ${od === "lebih banyak" ? "more" : "less"} ore, with value ${v}%. ${translateCore(tail, false)}`],
   [/^Pembagian berbasis shell menghasilkan tahapan yang lebih sempit dari lebar kerja minimum ([\d.,]+) m; pembagian yang paling tidak sempit dipakai\.$/, (w) => `Shell-based division produced stages narrower than the ${w} m minimum working width; the least-narrow division is used.`],
   [/^NPV negatif pada faktor harga (.+)\. Pit final tetap; blok dinilai ulang pada harga itu\.$/, (list) => `Negative NPV at price factors ${list}. The final pit stays fixed; blocks are revalued at that price.`],
@@ -210,6 +234,64 @@ const patterns = [
   [/^([A-Za-z0-9_-]+) t$/, (n) => `${n} t`],
   [/^(.+) — ([\d.,]+) facet\.$/, (f, n) => `${f} — ${n} facets.`],
   [/^([A-Za-z0-9_]+(?:, [A-Za-z0-9_]+)+)$/, (cols) => cols],
+  // WP-56 dynamic currency / volumetric / calendar duration patterns
+  [/^jt ([^\s/]+)$/, (c) => `M ${c}`],
+  [/^([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (v, c) => `${v} M ${c}`],
+  [/^NPV jt ([^\s/]+)$/, (c) => `NPV M ${c}`],
+  [/^Value jt ([^\s/]+)$/, (c) => `Value M ${c}`],
+  [/^NPV ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (v, c) => `NPV ${v} M ${c}`],
+  [/^NPV kum\. jt ([^\s/]+)$/, (c) => `Cum. NPV M ${c}`],
+  [/^Cash flow jt ([^\s/]+)$/, (c) => `Cash flow M ${c}`],
+  [/^kiri: (Mt|Mm³|–) · kanan: jt ([^\s/]+)$/, (m, c) => `left: ${m} · right: M ${c}`],
+  [/^(Rock|Umpan|Waste) (Mt|Mm³|–)$/, (w, m) => `${({ Rock: "Rock", Umpan: "Ore", Waste: "Waste" })[w]} ${m}`],
+  [/^SR (t\/t|m³\/m³|–)$/, (u) => `SR ${u}`],
+  [/^strip ratio ([−-]?[\d.,]+|–) (t\/t|m³\/m³|–)$/, (v, u) => `strip ratio ${v} ${u}`],
+  [/^(.+) ([^\s/]+)\/(\w+) · recovery (.+)%$/, (p, c, u, r) => `${p} ${c}/${u} · recovery ${r}%`],
+  [/^mata uang ([^\s/]+|–)$/, (c) => `currency ${c}`],
+  [/^\/tahun$/, () => "/year"],
+  [/^±([\d.,]+) (Mt|Mm³)\/periode$/, (v, m) => `±${v} ${m}/period`],
+  [/^kapasitas ([\d.,]+) (Mt|Mm³)\/periode$/, (v, m) => `capacity ${v} ${m}/period`],
+  [/^Kapasitas umpan ([\d.,]+) (Mt|Mm³)\/periode; umur tambang (\d+) periode(?: \(([\d.,]+) tahun\))?\. Periode (\d+) hanya ([\d.,]+) (Mt|Mm³) \((\d+)% kapasitas\), sisa cadangan\.$/, (v, m, p, y, p2, v2, m2, pct) => `Feed capacity ${v} ${m}/period; mine life ${p} periods${y ? ` (${y} ${y === "1" ? "year" : "years"})` : ""}. Period ${p2} has only ${v2} ${m2} (${pct}% of capacity), remaining reserve.`],
+  [/^Kapasitas umpan ([\d.,]+) (Mt|Mm³)\/periode; umur tambang (\d+) periode(?: \(([\d.,]+) tahun\))?\.$/, (v, m, p, y) => `Feed capacity ${v} ${m}/period; mine life ${p} periods${y ? ` (${y} ${y === "1" ? "year" : "years"})` : ""}.`],
+  [/^Periode (\d+) hanya ([\d.,]+) (Mt|Mm³) \((\d+)% kapasitas\), sisa cadangan\.$/, (p, v, m, pct) => `Period ${p} has only ${v} ${m} (${pct}% of capacity), remaining reserve.`],
+  [/^([\d.,]+|–) (Mt|Mm³)$/, (v, m) => `${v} ${m}`],
+  [/^(\d+) shell · nilai dalam jt ([^\s/]+) kecuali disebut lain$/, (n, c) => `${n} shells · values in M ${c} unless stated otherwise`],
+  [/^Biaya proses ([^\s/]+)\/t$/, (c) => `Processing cost ${c}/t`],
+  [/^Biaya jual ([^\s/]+)\/m³$/, (c) => `Selling cost ${c}/m³`],
+  [/^Margin\/t produk$/, () => "Margin/t product"],
+  [/^Nilai blok \((.+)\)$/, (c) => `Block value (${c})`],
+  [/^Volume batuan \(m³\)$/, () => "Rock volume (m³)"],
+  [/^Volume umpan \(m³\)$/, () => "Feed volume (m³)"],
+  [/^\(selisih maks ([\d.,]+)% dari cash flow terbesar; total sama, selisih ([−-]?[\d.,]+|–) jt(?: ([^\s/]+))?\)\. Periksa rekonsiliasi penjadwalan blok utuh terhadap kolom$/, (p, d, c) => `(max difference ${p}% of the largest cash flow; totals equal, difference ${d} M${c ? ` ${c}` : ""}). Check whole-block schedule reconciliation against the`],
+  [/^([−-]?[\d.,]+|–) ([^\s/]+)\/(t|m³)$/, (v, c, u) => `${v} ${c}/${u}`],
+  [/^([^\s/]+)\/(t|m³)$/, (c, u) => `${c}/${u}`],
+  [/^([^\s/]+)\/t\/m$/, (c) => `${c}/t/m`],
+  [/^Nilai\/(t|m³) = nilai pushback ÷ rock tergali di pushback itu, pada harga rencana\.$/, (u) => `Value/${u} = pushback value ÷ rock mined in that pushback, at plan price.`],
+  [/^Nilai jt ([^\s/]+)$/, (c) => `Value M ${c}`],
+  [/^([\d.,]+) tahun$/, (y) => `${y} ${y === "1" ? "year" : "years"}`],
+  [/^([\d.,]+)–([\d.,]+) th$/, (a, b) => `${a}–${b} yr`],
+  [/^([\d.,]+) – ([\d.,]+) th$/, (a, b) => `${a} – ${b} yr`],
+  [/^(\d+) · ([\d.,–-]+) th$/, (p, y) => `${p} · ${y} yr`],
+  [/^(\d+) \(([\d.,]+) th\)$/, (p, y) => `${p} (${y} yr)`],
+  [/^([−-]?[\d.,]+|–) \/ ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (a, b, c) => `${a} / ${b} M ${c}`],
+  [/^shell demi shell$/, () => "shell by shell"],
+  [/^bench demi bench$/, () => "bench by bench"],
+  [/^best case · shell demi shell · diskonto ([\d.,]+)%\/tahun · NPV ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (d, v, c) => `best case · shell by shell · discount ${d}%/year · NPV ${v} M ${c}`],
+  [/^worst case · bench demi bench · diskonto ([\d.,]+)%\/tahun · NPV ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (d, v, c) => `worst case · bench by bench · discount ${d}%/year · NPV ${v} M ${c}`],
+  [/^([\d.,]+) blok shell tidak masuk desain \(([\d.,]+) bijih, ([−-]?[\d.,]+|–) jt ([^\s/]+)\)\.$/, (b, o, v, c) => `${b} shell blocks excluded from design (${o} ore, ${v} M ${c}).`],
+  [/^([+−-]?[\d.,]+|–) jt ([^\s/]+) \(([+−-]?[\d.,]+|–)% vs shell\)$/, (v, c, p) => `${v} M ${c} (${p}% vs shell)`],
+  [/^RF ([\d.,]+) · ([−-]?[\d.,]+|–) ([^\s/]+)$/, (rf, v, c) => `RF ${rf} · ${v} ${c}`],
+  [/^RF ([\d.,]+) · shell (\d+) · rock ([\d.,]+|–) (Mt|Mm³) · NPV rata² ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (rf, sh, r, m, n, c) => `RF ${rf} · shell ${sh} · rock ${r} ${m} · avg NPV ${n} M ${c}`],
+  [/^NPV rata² ([−-]?[\d.,]+|–) jt ([^\s/]+)$/, (n, c) => `avg NPV ${n} M ${c}`],
+  [/^Umpan \((Mt|Mm³)\)$/, (m) => `Feed (${m})`],
+  [/^In-Situ \((Mt|Mm³)\)$/, (m) => `In-Situ (${m})`],
+  [/^ROM Terdilusi \((Mt|Mm³)\)$/, (m) => `Diluted ROM (${m})`],
+  [/^batang = (volume shell|tonase shell), garis = NPV setelah tiap shell dijadwalkan dan didiskonto\. Pit final dipilih dari NPV terdiskonto, (bukan dari puncak nilai tak terdiskonto \(RF ([\d.,]+)\)|bukan dari nilai tak terdiskonto)\.$/, (w, tail, rf) => `bars = ${w === "volume shell" ? "shell volume" : "shell tonnage"}, lines = NPV after each shell is scheduled and discounted. The final pit is chosen on discounted NPV, ${rf ? `not from the peak undiscounted value (RF ${rf}).` : "not from undiscounted value."}`],
+  [/^inkremental · (volume seimbang|tonase seimbang)$/, (w) => `incremental · ${w === "volume seimbang" ? "volume balanced" : "tonnage balanced"}`],
+  [/^Setiap batang adalah pit yang berbeda — bentuk, (volume|tonase), dan batasnya ikut berubah\. Karena itu shell bersarang: shell kecil selalu ada di dalam shell besar\.$/, (w) => `Each bar is a different pit — its shape, ${w === "volume" ? "volume" : "tonnage"}, and outline change. Because of this, shells are nested: smaller shells always sit inside larger ones.`],
+  [/^m³\/periode$/, () => "m³/period"],
+  [/^t\/periode$/, () => "t/period"],
+  [/^([\d.,]+) (Mt|Mm³)\/periode$/, (v, m) => `${v} ${m}/period`],
 ];
 export const addPattern = (re, out) => patterns.push([re, out]);
 

@@ -227,4 +227,18 @@ def test_drop_unestimated_flags_subsurface_voids_beneath_rock(tmp_path):
     assert loaded_air.attrs['unestimated_dropped_subsurface'] == 0
 
 
+def test_parse_csv_comment_metadata_handles_utf8_bom(tmp_path):
+    from pitopt.io.blockmodel import parse_csv_comment_metadata
+
+    path = tmp_path / 'bom_header.csv'
+    path.write_bytes(
+        '\ufeff# CRS: EPSG:32748 | Vertical Datum: MSL\n'
+        'X,Y,Z,OK\n'
+        '0,0,0,1.0\n'.encode('utf-8')
+    )
+    meta = parse_csv_comment_metadata(path)
+    assert meta['crs'] == 'EPSG:32748'
+    assert meta['vertical_datum'] == 'MSL'
+
+
 

@@ -403,7 +403,11 @@ def test_switching_the_detailed_design_on_leaves_every_existing_result_untouched
 
     before = digest(json.loads(off[0].read_text()))
     after_doc = json.loads(next(tmp_path.glob("*_results.json")).read_text())
-    after = digest(after_doc)
+    # A blocked detailed design adds its own warning. Every other warning must stay as it was, in the same order.
+    shared = [w for w in after_doc["warnings"] if w["tag"] != "DESAIN DETAIL BLOKIR"]
+    blocked = any(f["status"] == "BLOKIR" for f in after_doc["design_detail"]["findings"])
+    assert len(after_doc["warnings"]) - len(shared) == int(blocked)
+    after = digest({**after_doc, "warnings": shared})
 
     changed = [k for k in before if k in after and before[k] != after[k] and not k.startswith("params.design.detail")]
     assert not changed, f"detail-on moved existing results: {changed[:8]}"

@@ -3,7 +3,7 @@
 // Block model viewer: plan slices per bench and E-W / N-S sections, coloured by any attribute.
 import { S, notify } from "../store.js";
 import { A } from "../actions.js";
-import { fmt, fmtInt, esc, api, qs, viridis, toast } from "../util.js";
+import { fmt, fmtInt, esc, api, qs, viridis, toast, reportUnits, unitLabels } from "../util.js";
 import { t } from "../i18n.js";
 import { pageHead, empty } from "./common.js";
 
@@ -28,15 +28,26 @@ async function loadSlice() {
   catch (e) { st.err = e.message; }
   drawSlice();
 }
+function attrLabel(a) {
+  const u = reportUnits(S.results), L = unitLabels(u);
+  if (a.key === "value") return `Nilai blok (${L.cur})`;
+  if (u.densityKnown === false) {
+    if (a.key === "rock_tonnes") return "Volume batuan (m³)";
+    if (a.key === "ore_tonnes") return "Volume umpan (m³)";
+  }
+  return a.label;
+}
 const attrMeta = () => st.meta.attrs.find((a) => a.key === st.attr);
 
 export function render() {
   if (!S.results) return empty("Model Blok");
+  const curKey = `${S.project}/${S.scenario}`;
+  if (st.key !== curKey) { st.meta = null; st.slice = null; st.err = null; }
   if (st.err && !st.meta) return `<div class="page">${pageHead("Model Blok", "")}<div class="card"><div class="empty">${esc(st.err)}</div></div></div>`;
   if (!st.meta) { ensureMeta(); return `<div class="page">${pageHead("Model Blok", "memuat model blok…")}</div>`; }
   const m = st.meta, a = attrMeta(), n = size();
   const axisTabs = [["z", "Plan per bench"], ["y", "Penampang E–W"], ["x", "Penampang N–S"]].map(([k, l]) => `<button role="tab" aria-selected="${st.axis === k}" data-act="bAxis" data-v="${k}" class="${st.axis === k ? "on" : ""}">${l}</button>`).join("");
-  const attrOpts = m.attrs.map((x) => `<option value="${x.key}" ${x.key === st.attr ? "selected" : ""}>${esc(x.label)}</option>`).join("");
+  const attrOpts = m.attrs.map((x) => `<option value="${x.key}" ${x.key === st.attr ? "selected" : ""}>${esc(attrLabel(x))}</option>`).join("");
   const where = st.slice && st.slice.coord != null
     ? (st.axis === "z" ? `RL ${fmt(st.slice.coord, 1)} m` : st.axis === "y" ? `Northing ${fmt(st.slice.coord, 0)}` : `Easting ${fmt(st.slice.coord, 0)}`) : "";
   return `<div class="page">${pageHead("Model Blok", `${fmtInt(m.blocks)} blok · ${m.nx}×${m.ny}×${m.nz} · ${fmt(m.dx, 0)}×${fmt(m.dy, 0)}×${fmt(m.dz, 0)} m — data hasil run, bukan model mentah`, `<div class="tabs" role="tablist">${axisTabs}</div>`)}
@@ -52,9 +63,10 @@ export function render() {
 }
 
 function legend(a) {
-  if (a.type === "numeric") return `<div class="navh" style="padding:0 0 6px">${esc(a.label)}</div><div style="height:12px;border-radius:3px;background:linear-gradient(90deg,${[0, .25, .5, .75, 1].map((t) => viridis(t)).join(",")})"></div><div class="row num xs"><span>${fmt(a.min, 2)}</span><span class="grow"></span><span>${fmt(a.max, 2)}</span></div>`;
-  const items = a.type === "category" ? a.values.map((v, i) => [v, PALETTE[i % PALETTE.length]]) : [["Tidak ada (0)", "#C9CED4"], ...Array.from({ length: a.max }, (_, i) => [`${a.label} ${i + 1}`, viridis(a.max <= 1 ? 0.5 : i / (a.max - 1))])];
-  return `<div class="navh" style="padding:0 0 6px">${esc(a.label)}</div>${items.slice(0, 40).map(([l, c]) => `<div class="row small" style="gap:8px;padding:2px 0"><i style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c}"></i>${esc(l)}</div>`).join("")}`;
+  const lbl = attrLabel(a);
+  if (a.type === "numeric") return `<div class="navh" style="padding:0 0 6px">${esc(lbl)}</div><div style="height:12px;border-radius:3px;background:linear-gradient(90deg,${[0, .25, .5, .75, 1].map((t) => viridis(t)).join(",")})"></div><div class="row num xs"><span>${fmt(a.min, 2)}</span><span class="grow"></span><span>${fmt(a.max, 2)}</span></div>`;
+  const items = a.type === "category" ? a.values.map((v, i) => [v, PALETTE[i % PALETTE.length]]) : [["Tidak ada (0)", "#C9CED4"], ...Array.from({ length: a.max }, (_, i) => [`${lbl} ${i + 1}`, viridis(a.max <= 1 ? 0.5 : i / (a.max - 1))])];
+  return `<div class="navh" style="padding:0 0 6px">${esc(lbl)}</div>${items.slice(0, 40).map(([l, c]) => `<div class="row small" style="gap:8px;padding:2px 0"><i style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c}"></i>${esc(l)}</div>`).join("")}`;
 }
 
 function colour(a, v) {
@@ -84,13 +96,13 @@ function drawSlice() {
     const v = s.cells[r * s.w + c], el = document.getElementById("bhover");
     if (!el || c < 0 || r < 0 || c >= s.w || r >= s.h) return;
     const pos = st.axis === "z" ? `E ${fmt(m.x0 + c * m.dx, 0)} · N ${fmt(m.y0 + (s.h - 1 - r) * m.dy, 0)}` : st.axis === "y" ? `E ${fmt(m.x0 + c * m.dx, 0)} · RL ${fmt(m.ztop - r * m.dz, 1)}` : `N ${fmt(m.y0 + c * m.dy, 0)} · RL ${fmt(m.ztop - r * m.dz, 1)}`;
-    el.textContent = `${pos} — ${t(a.label)}: ${t(label(a, v))}`;
+    el.textContent = `${pos} — ${t(attrLabel(a))}: ${t(label(a, v))}`;
   };
   const where = document.getElementById("bwhere");
   if (where) where.textContent = `${t(st.axis === "z" ? "Bench" : "Irisan")} ${st.index + 1}/${size()} ${s.coord != null ? "· " + (st.axis === "z" ? `RL ${fmt(s.coord, 1)} m` : st.axis === "y" ? `Northing ${fmt(s.coord, 0)}` : `Easting ${fmt(s.coord, 0)}`) : ""}`;
 }
 
-export function mount() { if (st.meta) loadSlice(); else ensureMeta(); }
+export function mount() { const curKey = `${S.project}/${S.scenario}`; if (st.meta && st.key === curKey) loadSlice(); else ensureMeta(); }
 export function unmount() { clearInterval(st.playing); st.playing = null; }
 
 let pending;

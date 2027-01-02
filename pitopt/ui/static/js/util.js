@@ -14,6 +14,92 @@ export const mt = (v, d = 2) => (v === null || v === undefined ? "–" : fmt(v /
 export const pct = (v, d = 1) => (v === null || v === undefined ? "–" : fmt(v * 100, d));
 export const pcts = (v, d = 1) => (v === null || v === undefined ? "–" : fmt(v * 100, d) + "%");
 export const signed = (v, d = 1) => (v === null || v === undefined ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + fmt(Math.abs(v), d));
+
+const VOLUMETRIC_MASS_BASES = new Set(["kgm3", "gm3"]);
+export function reportUnits(result) {
+  if (!result || typeof result !== "object") {
+    return { currency: null, materialUnit: null, periodYears: null, densityKnown: null };
+  }
+  const rawCur = result.meta?.currency ?? result.params?.economics?.currency ?? null;
+  const currency = typeof rawCur === "string" && rawCur.trim() ? rawCur.trim() : null;
+  const densityKnown = result.meta?.density_known ?? result.kpis?.density_known ?? result.params?.block_model?.density_known ?? null;
+  let materialUnit = null;
+  const explicit = result.meta?.material_unit ?? result.kpis?.material_unit ?? null;
+  if (explicit === "m3" || explicit === "t") {
+    materialUnit = explicit;
+  } else if (densityKnown === false) {
+    materialUnit = "m3";
+  } else {
+    const gb = result.params?.economics?.grade_basis;
+    const products = result.params?.economics?.products;
+    const allVolMass = Array.isArray(products) && products.length > 0
+      ? products.every((p) => VOLUMETRIC_MASS_BASES.has(p.grade_basis || gb))
+      : VOLUMETRIC_MASS_BASES.has(gb);
+    if (allVolMass) {
+      materialUnit = "m3";
+    } else if (result.kpis?.rock_t != null) {
+      materialUnit = "t";
+    }
+  }
+  const rawPy = result.params?.schedule?.period_years;
+  const py = rawPy != null && Number.isFinite(Number(rawPy)) && Number(rawPy) > 0 ? Number(rawPy) : null;
+  return { currency, materialUnit, periodYears: py, densityKnown };
+}
+
+export function unitLabels(u) {
+  const cur = u?.currency || "–";
+  const isVol = u?.materialUnit === "m3";
+  const isMass = u?.materialUnit === "t";
+  return {
+    cur,
+    isVol,
+    moneyM: u?.currency ? `jt ${u.currency}` : "jt",
+    matM: isVol ? "Mm³" : isMass ? "Mt" : "–",
+    matBase: isVol ? "m³" : isMass ? "t" : "–",
+    sr: isVol ? "m³/m³" : isMass ? "t/t" : "–",
+    capUnit: isVol ? "Mm³/periode" : isMass ? "Mt/periode" : "–",
+    perMat: u?.currency && (isVol || isMass) ? `${u.currency}/${isVol ? "m³" : "t"}` : "–",
+    unknown: !isVol && !isMass,
+  };
+}
+
+export function matAmt(row, kind, u) {
+  if (!row || !u) return null;
+  if (u.materialUnit === "m3") {
+    const m3Key = `${kind}_m3`;
+    if (row[m3Key] !== undefined && row[m3Key] !== null) return row[m3Key];
+    if (kind === "rock" && row.volume_m3 !== undefined && row.volume_m3 !== null) return row.volume_m3;
+    if (kind === "rock" && row.volume !== undefined && row.volume !== null) return row.volume;
+    if (u.densityKnown === false) {
+      return row[`${kind}_t`] ?? row[`${kind}_tonnes`] ?? null;
+    }
+    return null;
+  }
+  if (u.materialUnit === "t") {
+    return row[`${kind}_t`] ?? row[`${kind}_tonnes`] ?? null;
+  }
+  return null;
+}
+
+export function srAmt(row, u) {
+  if (!row || !u) return null;
+  if (u.materialUnit === "m3") {
+    if (row.strip_ratio_m3 !== undefined && row.strip_ratio_m3 !== null) return row.strip_ratio_m3;
+    const o = matAmt(row, "ore", u), w = matAmt(row, "waste", u);
+    if (o != null && o > 0 && w != null) return w / o;
+    if (u.densityKnown === false) return row.strip_ratio ?? row.sr ?? null;
+    return null;
+  }
+  if (u.materialUnit === "t") return row.strip_ratio ?? row.sr ?? null;
+  return null;
+}
+
+export function formatYears(periods, u) {
+  if (periods == null || u?.periodYears == null) return null;
+  const yrs = periods * u.periodYears;
+  const dec = Math.abs(yrs - Math.round(yrs)) < 1e-6 ? 0 : Math.abs(yrs * 10 - Math.round(yrs * 10)) < 1e-6 ? 1 : 2;
+  return fmt(yrs, dec);
+}
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];

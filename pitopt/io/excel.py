@@ -16,7 +16,7 @@ from dataclasses import asdict, is_dataclass
 
 import pandas as pd
 
-from ..config import ProjectConfig
+from ..config import ProjectConfig, material_basis
 
 
 def _parameter_rows(cfg: ProjectConfig, extra: dict) -> pd.DataFrame:
@@ -48,11 +48,11 @@ def _parameter_rows(cfg: ProjectConfig, extra: dict) -> pd.DataFrame:
 
 def _format_for(title: str, formats: dict):
     lowered = title.lower()
-    if any(k in lowered for k in ("ratio", "factor", "grade", "pct", "per_tonne")):
+    if any(k in lowered for k in ("ratio", "factor", "grade", "pct", "per_tonne", "per_m3")):
         return formats["rate"]
     if any(k in lowered for k in ("value", "cash", "npv", "revenue")):
         return formats["money"]
-    if any(k in lowered for k in ("tonne", "volume", "blocks")):
+    if any(k in lowered for k in ("tonne", "volume", "blocks", "_m3", " (m3)", " m3")):
         return formats["tonnes"]
     return None
 
@@ -88,6 +88,12 @@ def write_workbook(
     reserve_statement: pd.DataFrame | None = None,
     resource_reconciliation: pd.DataFrame | None = None,
 ) -> None:
+    mb = material_basis(cfg)
+    in_vol = mb["in_volume"]
+    cur = mb["currency"]
+    mat_label = "Volume (m3)" if in_vol else "Tonnes"
+    ore_col = "ore_m3" if in_vol and "ore_m3" in pit_by_pit else "ore_tonnes"
+    waste_col = "waste_m3" if in_vol and "waste_m3" in pit_by_pit else "waste_tonnes"
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         book = writer.book
         formats = {
@@ -118,7 +124,7 @@ def write_workbook(
             rows = len(pit_by_pit)
             sheet = "Pit by Pit (RAF)"
             chart = book.add_chart({"type": "column", "subtype": "stacked"})
-            for name in ("ore_tonnes", "waste_tonnes"):
+            for name in (ore_col, waste_col):
                 chart.add_series({
                     "name": name.replace("_", " ").title(),
                     "categories": [sheet, 1, 0, rows, 0],
@@ -141,10 +147,10 @@ def write_workbook(
                     "y2_axis": True,
                 })
             chart.combine(npv)
-            chart.set_title({"name": "Pit by pit — tonnes and discounted NPV (best / worst case)"})
+            chart.set_title({"name": f"Pit by pit — {mat_label.lower()} and discounted NPV ({cur})"})
             chart.set_x_axis({"name": "Revenue factor"})
-            chart.set_y_axis({"name": "Tonnes"})
-            chart.set_y2_axis({"name": "NPV"})
+            chart.set_y_axis({"name": mat_label})
+            chart.set_y2_axis({"name": f"NPV ({cur})"})
             chart.set_size({"width": 820, "height": 440})
             writer.sheets[sheet].insert_chart(rows + 3, 0, chart)
 
@@ -155,13 +161,15 @@ def write_workbook(
             _write_frame(writer, "Pushbacks", pushbacks, formats)
             rows = len(pushbacks)
             chart = book.add_chart({"type": "column", "subtype": "stacked"})
-            for name in ("ore_tonnes", "waste_tonnes"):
+            pb_ore = "ore_m3" if in_vol and "ore_m3" in pushbacks else "ore_tonnes"
+            pb_waste = "waste_m3" if in_vol and "waste_m3" in pushbacks else "waste_tonnes"
+            for name in (pb_ore, pb_waste):
                 chart.add_series({
                     "name": name.replace("_", " ").title(),
                     "categories": ["Pushbacks", 1, 0, rows, 0],
                     "values": ["Pushbacks", 1, _column(pushbacks, name), rows, _column(pushbacks, name)],
                 })
-            chart.set_title({"name": "Tonnes per pushback"})
+            chart.set_title({"name": f"{mat_label} per pushback"})
             chart.set_x_axis({"name": "Pushback"})
             chart.set_size({"width": 760, "height": 380})
             writer.sheets["Pushbacks"].insert_chart(rows + 3, 0, chart)
@@ -170,7 +178,9 @@ def write_workbook(
             _write_frame(writer, "Schedule", schedule, formats)
             rows = len(schedule)
             chart = book.add_chart({"type": "column", "subtype": "stacked"})
-            for name in ("ore_tonnes", "waste_tonnes"):
+            sc_ore = "ore_m3" if in_vol and "ore_m3" in schedule else ("ore_volume" if in_vol and "ore_volume" in schedule else "ore_tonnes")
+            sc_waste = "waste_m3" if in_vol and "waste_m3" in schedule else "waste_tonnes"
+            for name in (sc_ore, sc_waste):
                 chart.add_series({
                     "name": name.replace("_", " ").title(),
                     "categories": ["Schedule", 1, 0, rows, 0],
@@ -185,10 +195,10 @@ def write_workbook(
                 "marker": {"type": "circle"},
             })
             chart.combine(npv)
-            chart.set_title({"name": "Production schedule and cumulative NPV"})
+            chart.set_title({"name": f"Production schedule and cumulative NPV ({cur})"})
             chart.set_x_axis({"name": "Period"})
-            chart.set_y_axis({"name": "Tonnes"})
-            chart.set_y2_axis({"name": "NPV"})
+            chart.set_y_axis({"name": mat_label})
+            chart.set_y2_axis({"name": f"NPV ({cur})"})
             chart.set_size({"width": 760, "height": 400})
             writer.sheets["Schedule"].insert_chart(rows + 3, 0, chart)
 
@@ -209,9 +219,9 @@ def write_workbook(
                     "categories": ["Sensitivity", first, _column(sensitivity, "price_factor"), last, _column(sensitivity, "price_factor")],
                     "values": ["Sensitivity", first, _column(sensitivity, "npv"), last, _column(sensitivity, "npv")],
                 })
-            chart.set_title({"name": "Price sensitivity (fixed pit) — spider"})
+            chart.set_title({"name": f"Price sensitivity (fixed pit) — spider ({cur})"})
             chart.set_x_axis({"name": "Price factor"})
-            chart.set_y_axis({"name": "NPV"})
+            chart.set_y_axis({"name": f"NPV ({cur})"})
             chart.set_size({"width": 760, "height": 420})
             writer.sheets["Sensitivity"].insert_chart(len(sensitivity) + 3, 0, chart)
 

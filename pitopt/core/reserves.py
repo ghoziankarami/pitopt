@@ -282,7 +282,13 @@ def compute_reserve_statement(cfg: ProjectConfig, blocks: pd.DataFrame) -> dict:
     }
 
 
-def reserve_statement_frame(stmt: dict, econ: EconomicsConfig) -> pd.DataFrame:
+def reserve_statement_frame(
+    stmt: dict,
+    econ: EconomicsConfig,
+    *,
+    density_known: bool = True,
+    in_volume: bool = False,
+) -> pd.DataFrame:
     """Tabular Mineral Reserve Statement (`Shell`, `Scheduled LoM`, and `Practical Design` bases) for Excel/PDF."""
     rows = []
     bases = [("Optimisation Shell", stmt["shell"]), ("Scheduled LoM (IUP)", stmt["scheduled_lom"])]
@@ -297,10 +303,16 @@ def reserve_statement_frame(stmt: dict, econ: EconomicsConfig) -> pd.DataFrame:
                 "Basis": basis_label,
                 "Category": entry["category"],
                 "Area (ha)": entry["area_ha"],
-                "Volume (m3)": entry["volume_m3"],
-                "In-Situ Tonnes": entry["insitu_tonnes"],
-                "ROM Tonnes (Diluted)": entry["rom_tonnes"],
+                ("Volume (m3)" if density_known else "In-Situ m3"): entry["volume_m3"],
             }
+            if in_volume:
+                is_feed = float(entry.get("rom_tonnes", 0.0) or 0.0) > 0.0
+                rec["Feed Volume (m3)"] = (
+                    entry["volume_m3"] * econ.mining_recovery * (1.0 + econ.dilution) if is_feed else 0.0
+                )
+            if density_known:
+                rec["In-Situ Tonnes"] = entry["insitu_tonnes"]
+                rec["ROM Tonnes (Diluted)"] = entry["rom_tonnes"]
             for p in econ.products:
                 rec[f"{p.name} In-Situ Grade"] = entry["insitu_grades"][p.name]
                 rec[f"{p.name} ROM Grade"] = entry["rom_grades"][p.name]
@@ -310,7 +322,13 @@ def reserve_statement_frame(stmt: dict, econ: EconomicsConfig) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def reconciliation_frame(stmt: dict, econ: EconomicsConfig) -> pd.DataFrame:
+def reconciliation_frame(
+    stmt: dict,
+    econ: EconomicsConfig,
+    *,
+    density_known: bool = True,
+    in_volume: bool = False,
+) -> pd.DataFrame:
     """Resource-to-Reserve conversion waterfall + Resources Exclusive of Reserves for Excel/PDF."""
     wf = stmt["waterfall"]
     stages = [
@@ -328,10 +346,16 @@ def reconciliation_frame(stmt: dict, econ: EconomicsConfig) -> pd.DataFrame:
             "Stage": entry["category"],
             "Blocks": entry["blocks"],
             "Area (ha)": entry["area_ha"],
-            "Volume (m3)": entry["volume_m3"],
-            "In-Situ Tonnes": entry["insitu_tonnes"],
-            "ROM Tonnes": entry["rom_tonnes"],
+            ("Volume (m3)" if density_known else "In-Situ m3"): entry["volume_m3"],
         }
+        if in_volume:
+            is_feed = float(entry.get("rom_tonnes", 0.0) or 0.0) > 0.0
+            rec["Feed Volume (m3)"] = (
+                entry["volume_m3"] * econ.mining_recovery * (1.0 + econ.dilution) if is_feed else 0.0
+            )
+        if density_known:
+            rec["In-Situ Tonnes"] = entry["insitu_tonnes"]
+            rec["ROM Tonnes"] = entry["rom_tonnes"]
         for p in econ.products:
             rec[f"{p.name} In-Situ Grade"] = entry["insitu_grades"][p.name]
             rec[f"{p.name} Contained (t)"] = entry["contained_tonnes"][p.name]

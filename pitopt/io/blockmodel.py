@@ -38,7 +38,7 @@ _META_SEGMENT_RE = re.compile(r"^\s*(crs|vertical[\s_]+datum)\s*[:=]\s*(.+?)\s*$
 def parse_csv_comment_metadata(path: str | Path) -> dict[str, str]:
     """Extract CRS and vertical datum hints from leading `#` comment lines in a CSV."""
     meta: dict[str, str] = {}
-    with open(path, encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
         for line in handle:
             stripped = line.strip()
             if not stripped:
@@ -199,14 +199,46 @@ def load_block_model(cfg: BlockModelConfig, econ: EconomicsConfig | None = None)
     return out
 
 
-def write_block_model(df: pd.DataFrame, path: str) -> None:
+def with_volumetric_columns(df: pd.DataFrame, *, density_known: bool = True) -> pd.DataFrame:
+    """Return a copy of `df` enriched with additive volumetric reporting columns."""
+    out = df.copy()
+    vol = out["volume"].to_numpy(dtype=float)
+    is_ore = out["destination"].to_numpy() == 1 if "destination" in out.columns else np.zeros(len(out), dtype=bool)
+    feed_vol = out["feed_volume"].to_numpy(dtype=float) if "feed_volume" in out.columns else vol
+    out["material_unit"] = "m3"
+    out["density_known"] = bool(density_known)
+    out["rock_m3"] = vol
+    out["ore_m3"] = np.where(is_ore, vol, 0.0)
+    out["waste_m3"] = np.where(~is_ore, vol, 0.0)
+    out["feed_m3"] = np.where(is_ore, feed_vol, 0.0)
+    return out
+
+
+def write_block_model(
+    df: pd.DataFrame,
+    path: str,
+    *,
+    material_unit: str | None = None,
+    density_known: bool | None = None,
+) -> None:
     """Write the solved model back out as CSV, keeping the reporting
-    columns a planner needs downstream (shell index, destination, value)."""
+    columns a planner needs downstream (shell index, destination, value).
+
+    In volumetric mode (`material_unit == "m3"`), additive `material_unit`,
+    `density_known`, `rock_m3`, `ore_m3`, `waste_m3`, and `feed_m3` columns are
+    included alongside legacy `rock_tonnes`/`ore_tonnes` for WP-127 consumers.
+    When `density_known` is False, the internal `density == 1.0` placeholder is
+    NOT a measurement."""
+    out = (
+        with_volumetric_columns(df, density_known=bool(density_known) if density_known is not None else True)
+        if material_unit == "m3" and "material_unit" not in df.columns
+        else df
+    )
     leading = [
         "x", "y", "z", "dx", "dy", "dz", "density", "domain", "resource_class",
         "bench", "volume", "rock_tonnes", "ore_tonnes", "destination",
         "revenue", "value_ore", "value_waste", "value", "shell", "pushback", "period", "in_pit",
     ]
-    present = [c for c in leading if c in df.columns]
-    extra = [c for c in df.columns if c not in present and c not in ("gi", "gj", "is_ore_domain")]
-    df[present + extra].to_csv(path, index=False)
+    present = [c for c in leading if c in out.columns]
+    extra = [c for c in out.columns if c not in present and c not in ("gi", "gj", "is_ore_domain")]
+    out[present + extra].to_csv(path, index=False)

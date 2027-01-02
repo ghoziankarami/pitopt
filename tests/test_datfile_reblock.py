@@ -176,3 +176,232 @@ def test_reblock_sentinel_999_reject_zero_waste_and_drop(tmp_path):
     assert sum_drop["unestimated_dropped"] == 4
 
 
+def test_reblock_mixed_basis(tmp_path):
+    """WP-52 (INT-02): Per-column volume vs mass weighting conserves products across CSV & .DAT,
+    and zero_waste zeroes ALL products on any sentinel (-999) sub-cell (matching direct blockmodel.py import)."""
+    from pitopt import cli
+    from pitopt.mcp_server import PitOptCommands
+    from pitopt.ui.onboard import reblock_file
+
+    # 1. Mixed basis: two 1 m3 cells with rho=[1,3], Sn=[1,3] kg/m3 (volume), Cu=[0,1] % (mass) -> 2x1x1
+    frame = pd.DataFrame({
+        "EAST": [0.5, 1.5],
+        "NORTH": [0.5, 0.5],
+        "RL": [0.5, 0.5],
+        "_EAST": [1.0, 1.0],
+        "_NORTH": [1.0, 1.0],
+        "_RL": [1.0, 1.0],
+        "Sn": [1.0, 3.0],
+        "Cu": [0.0, 1.0],
+        "RHO": [1.0, 3.0],
+    })
+    csv_path = tmp_path / "mixed.csv"
+    frame.to_csv(csv_path, index=False)
+
+    # Matching fixed-width .DAT
+    dat_fields = [
+        ("EAST", "N", 8, 3), ("NORTH", "N", 8, 3), ("RL", "N", 8, 3),
+        ("_EAST", "N", 8, 3), ("_NORTH", "N", 8, 3), ("_RL", "N", 8, 3),
+        ("Sn", "N", 8, 3), ("Cu", "N", 8, 3), ("RHO", "N", 8, 3),
+    ]
+    dat_path = tmp_path / "mixed.dat"
+    lines = ["", f"{len(dat_fields)}  VARIABLES"]
+    for name, kind, width, dec in dat_fields:
+        lines.append(f"{name:<10}{kind} {width:>3} {dec:>2}")
+    for r in frame.itertuples(index=False):
+        lines.append("".join(f"{val:>{w}.{d}f}" for val, (_, _, w, d) in zip(r, dat_fields)))
+    dat_path.write_text("\n".join(lines) + "\n")
+
+    for src in (csv_path, dat_path):
+        rspec = ReblockSpec(
+            source=str(src), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        )
+        out, summary = reblock(rspec)
+        assert len(out) == 1
+        row = out.iloc[0]
+        assert row.Sn == pytest.approx(2.0, rel=1e-6)
+        assert row.Cu == pytest.approx(0.75, rel=1e-6)
+        assert row.RHO == pytest.approx(2.0, rel=1e-6)
+        assert row.volume * row.Sn == pytest.approx(4.0, rel=1e-6)
+        assert row.volume * row.RHO * row.Cu / 100.0 == pytest.approx(0.03, rel=1e-6)
+        assert summary["grade_weighting"] == "mixed"
+        assert summary["grade_weighting_by_column"] == {"Sn": "volume", "Cu": "mass"}
+
+    # 2. Multi-product sentinel (-999): reject, drop, zero_waste (zeroes ALL products on sentinel sub-cell)
+    sent = frame.copy()
+    sent.loc[1, "Sn"] = -999.0
+    sent_csv = tmp_path / "sent_mixed.csv"
+    sent.to_csv(sent_csv, index=False)
+
+    with pytest.raises(ValueError, match="-999"):
+        reblock(ReblockSpec(
+            source=str(sent_csv), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+            unestimated_action="reject",
+        ))
+
+    out_drop, sum_drop = reblock(ReblockSpec(
+        source=str(sent_csv), x="EAST", y="NORTH", z="RL",
+        size_x="_EAST", size_y="_NORTH", size_z="_RL",
+        grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+        grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        unestimated_action="drop",
+    ))
+    assert float(out_drop.iloc[0].volume) == pytest.approx(1.0)
+    assert float(out_drop.iloc[0].Sn) == pytest.approx(1.0)
+    assert float(out_drop.iloc[0].Cu) == pytest.approx(0.0)
+    assert sum_drop["unestimated_dropped"] == 1
+
+    out_zero, sum_zero = reblock(ReblockSpec(
+        source=str(sent_csv), x="EAST", y="NORTH", z="RL",
+        size_x="_EAST", size_y="_NORTH", size_z="_RL",
+        grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+        grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        unestimated_action="zero_waste",
+    ))
+    zero_waste = out_zero.iloc[0]
+    assert zero_waste.volume == pytest.approx(2.0)
+    assert zero_waste.Sn == pytest.approx(0.5)
+    assert zero_waste.Cu == 0.0
+    assert sum_zero["unestimated_zeroed"] == 1
+
+    # 2b. zero_waste with non-zero Cu on valid cell + sentinel on second cell zeroes ALL products on sentinel row
+    sent_nz = frame.copy()
+    sent_nz.loc[0, "Cu"] = 2.0
+    sent_nz.loc[1, "Sn"] = -999.0
+    sent_nz_csv = tmp_path / "sent_nz.csv"
+    sent_nz.to_csv(sent_nz_csv, index=False)
+    out_nz, _ = reblock(ReblockSpec(
+        source=str(sent_nz_csv), x="EAST", y="NORTH", z="RL",
+        size_x="_EAST", size_y="_NORTH", size_z="_RL",
+        grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+        grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        unestimated_action="zero_waste",
+    ))
+    assert float(out_nz.iloc[0].RHO) == pytest.approx(2.0)
+    assert float(out_nz.iloc[0].Sn) == pytest.approx(0.5)
+    assert float(out_nz.iloc[0].Cu) == pytest.approx(0.5)  # 2.0 * (1*1) / (1*1 + 1*3)
+
+    # 3. Validation errors: structural overlap, unknown column, invalid basis, mass basis without density, non-positive density
+    with pytest.raises(ValueError, match="overlap structural"):
+        reblock(ReblockSpec(
+            source=str(sent_nz_csv), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn", "Cu", "RHO"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+            unestimated_action="zero_waste",
+        ))
+    with pytest.raises(ValueError, match="Unknown grade column"):
+        reblock(ReblockSpec(
+            source=str(csv_path), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Cu": "mass_percent"},
+        ))
+    with pytest.raises(ValueError, match="grade_basis"):
+        reblock(ReblockSpec(
+            source=str(csv_path), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Sn": "bad_unit"},
+        ))
+    with pytest.raises(ValueError, match="density"):
+        reblock(ReblockSpec(
+            source=str(csv_path), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Cu"], density=None, target=(2.0, 1.0, 1.0),
+            grade_bases={"Cu": "mass_percent"},
+        ))
+    bad_rho = frame.copy()
+    bad_rho.loc[0, "RHO"] = 0.0
+    bad_rho_csv = tmp_path / "bad_rho.csv"
+    bad_rho.to_csv(bad_rho_csv, index=False)
+    with pytest.raises(ValueError, match="density|positive|RHO"):
+        reblock(ReblockSpec(
+            source=str(bad_rho_csv), x="EAST", y="NORTH", z="RL",
+            size_x="_EAST", size_y="_NORTH", size_z="_RL",
+            grades=["Sn", "Cu"], density="RHO", target=(2.0, 1.0, 1.0),
+            grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        ))
+
+    # 4. CLI, MCP, and UI onboard wiring
+    import json
+
+    cli_out = tmp_path / "cli_out"
+    cli_out.mkdir()
+    rc = cli.main([
+        "reblock", str(csv_path), "--out", str(cli_out), "--name", "m",
+        "--size", "2", "1", "1", "--x", "EAST", "--y", "NORTH", "--z", "RL",
+        "--size-cols", "_EAST", "_NORTH", "_RL",
+        "--grades", "Sn", "Cu", "--density", "RHO",
+        "--grade-basis", "Sn=kgm3", "--grade-basis", "Cu=mass_percent",
+        "--no-topo",
+    ])
+    assert rc == 0
+    cli_rec = json.loads((cli_out / "m_reblock.json").read_text())
+    assert cli_rec["grade_weighting_by_column"] == {"Sn": "volume", "Cu": "mass"}
+    cli_blocks = pd.read_csv(cli_out / "m_blocks.csv")
+    assert cli_blocks.iloc[0]["Sn"] == pytest.approx(2.0)
+    assert cli_blocks.iloc[0]["Cu"] == pytest.approx(0.75)
+
+    mcp_out = tmp_path / "mcp_out"
+    mcp_out.mkdir()
+    reply = PitOptCommands().reblock_model(
+        source=str(sent_csv), target_dx=2.0, target_dy=1.0, target_dz=1.0,
+        x="EAST", y="NORTH", z="RL", size_cols=["_EAST", "_NORTH", "_RL"],
+        grades=["Sn", "Cu"], density="RHO",
+        grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+        unestimated_action="zero_waste",
+        out_dir=str(mcp_out), name="m",
+    )
+    assert "Sn: volume" in reply and "Cu: mass" in reply
+    mcp_blocks = pd.read_csv(mcp_out / "m_blocks.csv")
+    assert mcp_blocks.iloc[0]["Cu"] == 0.0 and mcp_blocks.iloc[0]["Sn"] == pytest.approx(0.5)
+
+    ui_dir = tmp_path / "ui_dir"
+    ui_dir.mkdir()
+    (ui_dir / "mixed.csv").write_text(csv_path.read_text())
+    res = reblock_file(ui_dir, {
+        "file": "mixed.csv", "x": "EAST", "y": "NORTH", "z": "RL",
+        "size_x": "_EAST", "size_y": "_NORTH", "size_z": "_RL",
+        "grades": ["Sn", "Cu"], "density": "RHO", "target": [2, 1, 1],
+        "grade_bases": {"Sn": "kgm3", "Cu": "mass_percent"},
+    })
+    assert res["grade_weighting"] == "mixed"
+    assert res["grade_weighting_by_column"] == {"Sn": "volume", "Cu": "mass"}
+
+    # Falsy non-dict grade_bases rejected cleanly
+    with pytest.raises(ValueError, match="grade_bases"):
+        reblock_file(ui_dir, {
+            "file": "mixed.csv", "x": "EAST", "y": "NORTH", "z": "RL",
+            "size_x": "_EAST", "size_y": "_NORTH", "size_z": "_RL",
+            "grades": ["Sn"], "density": "RHO", "target": [2, 1, 1],
+            "grade_bases": [],
+        })
+
+    # Module-level MCP tool forwarding
+    from pitopt import mcp_server
+
+    saved_cmds = mcp_server.commands
+    mcp_server.commands = PitOptCommands()
+    try:
+        mod_out = tmp_path / "mcp_mod_out"
+        mod_out.mkdir()
+        mod_reply = mcp_server.reblock_model(
+            source=str(sent_csv), target_dx=2.0, target_dy=1.0, target_dz=1.0,
+            x="EAST", y="NORTH", z="RL", size_cols=["_EAST", "_NORTH", "_RL"],
+            grades=["Sn", "Cu"], density="RHO",
+            grade_bases={"Sn": "kgm3", "Cu": "mass_percent"},
+            unestimated_action="zero_waste",
+            out_dir=str(mod_out), name="m",
+        )
+        assert "Sn: volume" in mod_reply and "Cu: mass" in mod_reply
+    finally:
+        mcp_server.commands = saved_cmds
+
+

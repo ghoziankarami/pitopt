@@ -32,12 +32,13 @@ def material_columns(row, econ: EconomicsConfig) -> tuple[str, float, float, flo
 
 def format_report(report: pd.DataFrame, econ: EconomicsConfig) -> str:
     product_names = [p.name for p in econ.products]
+    cur = econ.currency or "USD"
 
     m = "Mm3" if reports_in_volume(econ) else "Mt"
     header = f"{'RF':>5} {'Blocks':>9} {'Rock ' + m:>9} {'Ore ' + m:>8} {'Waste ' + m:>9} {'SR':>6}"
     for name in product_names:
         header += f" {name[:9] + ' t':>13}"
-    header += f" {'Value':>16}"
+    header += f" {'Value ' + cur:>16}"
 
     lines = [header, "-" * len(header)]
     for _, r in report.iterrows():
@@ -53,8 +54,9 @@ def format_report(report: pd.DataFrame, econ: EconomicsConfig) -> str:
 
     lines.append("")
     if reports_in_volume(econ):
-        lines.append("Material is in-situ million m3, not rock tonnes. Product is tonnes of the priced mineral.")
-    lines.append("Tonnes, product and value are quoted at the planning price for every shell.")
+        lines.append(f"Material is in-situ million m3, not rock tonnes. Product is tonnes of the priced mineral. Value is in {cur}.")
+    else:
+        lines.append(f"Tonnes, product and value ({cur}) are quoted at the planning price for every shell.")
     return "\n".join(lines)
 
 
@@ -69,14 +71,17 @@ def summarise_pit(report: pd.DataFrame, depth: dict, econ: EconomicsConfig) -> s
         row = at_one.iloc[0] if len(at_one) else report.loc[report["value"].idxmax()]
         label = f"Ultimate pit (RF {row.revenue_factor:.2f})"
 
-    lines = [label, f"  Undiscounted value : {row.value:,.0f}"]
+    lines = [label, f"  Undiscounted value : {row.value:,.0f} {econ.currency or 'USD'}"]
     if reports_in_volume(econ):
         _, rock, ore, waste, strip = material_columns(row, econ)
+        feed_v = float(getattr(row, "feed_volume", ore))
         lines += [
             f"  Total volume       : {rock:,.0f} m3",
             f"  Ore, in situ       : {ore:,.0f} m3",
-            f"  Waste              : {waste:,.0f} m3 (strip ratio {strip:.2f} m3/m3)",
         ]
+        if abs(feed_v - ore) > 1e-6:
+            lines.append(f"  Plant feed         : {feed_v:,.0f} m3")
+        lines.append(f"  Waste              : {waste:,.0f} m3 (strip ratio {strip:.2f} m3/m3)")
     else:
         lines += [
             f"  Total volume       : {row.volume / 1e6:,.2f} Mm3",

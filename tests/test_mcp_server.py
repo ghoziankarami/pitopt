@@ -309,3 +309,26 @@ def test_missing_block_model_returns_actionable_message(tmp_path):
     assert "Block model file not found" in run_msg
 
 
+def test_import_geosuite_resource_csv_matches_preview_geosuite(tmp_path):
+    from pitopt.geosuite_handoff import preview_geosuite
+    from tests.test_geosuite_handoff import _distinct_idw, _with_metadata_v1, geosuite_csv
+
+    path, metal = geosuite_csv(tmp_path)
+    _with_metadata_v1(path)
+    _distinct_idw(path, factor=1.25)
+    before = path.read_bytes()
+
+    preview = preview_geosuite(path)
+    cmds = PitOptCommands()
+    report = cmds.import_geosuite_resource_csv(str(path), "Timah Uji")
+
+    assert preview["source_sha256"] in report
+    assert "7" in report and "KAK" in report
+    assert f"{preview['grade_col']}" in report
+    assert f"{metal:,.2f} t" in report
+    assert "absent" in report or "density_known=False" in report
+    assert "screening" in report.lower()
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == before
+
+

@@ -38,3 +38,27 @@ def test_macos_still_refuses_a_model_bigger_than_the_machine(monkeypatch):
     have = 4 * 2**30
     with pytest.raises(limits.ModelTooLarge):
         limits.check_solver_memory(230_164, 10_300_000, available=have, method="preflow_push")  # needs 9.5 GB
+
+
+def test_solver_fallback_checks_preflow_push_memory(monkeypatch):
+    import numpy as np
+
+    from pitopt.core import solver
+
+    monkeypatch.delenv("PITOPT_SKIP_MEMORY_CHECK", raising=False)
+    monkeypatch.setattr(limits, "available_memory_bytes", lambda: 1_000)
+    nx_called = False
+
+    def _forbid_nx(*args, **kwargs):
+        nonlocal nx_called
+        nx_called = True
+        raise AssertionError("_solve_networkx should not be called without sufficient memory")
+
+    monkeypatch.setattr(solver, "_solve_networkx", _forbid_nx)
+    with pytest.raises(limits.ModelTooLarge):
+        solver.solve_max_closure(
+            np.array([1_000_000_001.0, -1_000_000_000.0]),
+            np.array([[0, 1]], dtype=np.int64),
+            method="scipy_dinic",
+        )
+    assert not nx_called

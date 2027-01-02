@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import uuid
 from pathlib import Path
 
 
@@ -26,8 +27,12 @@ def staging_dir(final: Path, token: str) -> Path:
 
 
 def promote(staging: Path, final: Path, name: str, directory: str) -> None:
-    """Move a finished run from `staging` into `final`. `directory` is the value the results document should
-    record for its output folder (it recorded the staging path while the run was in progress)."""
+    """Move a finished run from `staging` into `final`, rolling back replaced/removed files on caught errors.
+
+    `directory` is the value the results document should record for its output folder (it recorded the staging
+    path while the run was in progress). OS crashes are outside this guarantee; if rollback itself fails, the
+    backup folder is preserved on disk.
+    """
     final.mkdir(parents=True, exist_ok=True)
     results = staging / f"{name}_results.json"
     if results.exists():
@@ -36,12 +41,58 @@ def promote(staging: Path, final: Path, name: str, directory: str) -> None:
         results.write_text(json.dumps(doc, separators=(",", ":"), allow_nan=False))
 
     new = sorted(staging.iterdir(), key=lambda f: f.name == results.name)      # the results document goes last
-    for entry in new:
-        os.replace(entry, final / entry.name)
     written = {entry.name for entry in new}
-    for stale in final.glob(f"{name}_*"):
-        if stale.name not in written and stale.is_file():
+    stale_files = [
+        stale for stale in final.glob(f"{name}_*")
+        if stale.name not in written and stale.is_file()
+    ]
+
+    backup = final.parent / f".{final.name}.backup-{uuid.uuid4().hex[:10]}"
+    backup.mkdir(parents=True, exist_ok=True)
+    backed_up: list[tuple[Path, Path]] = []
+    created_new: list[Path] = []
+    try:
+        for entry in new:
+            target = final / entry.name
+            if target.exists():
+                bak = backup / entry.name
+                shutil.copy2(target, bak)
+                backed_up.append((bak, target))
+            else:
+                created_new.append(target)
+        for stale in stale_files:
+            bak = backup / stale.name
+            shutil.copy2(stale, bak)
+            backed_up.append((bak, stale))
+    except Exception:
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+
+    try:
+        for entry in new:
+            os.replace(entry, final / entry.name)
+        for stale in stale_files:
             stale.unlink()
+    except Exception:
+        rollback_ok = True
+        for created in created_new:
+            try:
+                if created.exists():
+                    created.unlink()
+            except OSError:
+                rollback_ok = False
+        # Restore results.json last during rollback too, matching the forward ordering.
+        for bak, target in sorted(backed_up, key=lambda pair: pair[1].name == results.name):
+            try:
+                if bak.exists():
+                    os.replace(bak, target)
+            except OSError:
+                rollback_ok = False
+        if rollback_ok:
+            shutil.rmtree(backup, ignore_errors=True)
+        raise
+
+    shutil.rmtree(backup, ignore_errors=True)
     shutil.rmtree(staging, ignore_errors=True)
 
 

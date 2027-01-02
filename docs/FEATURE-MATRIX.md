@@ -119,11 +119,11 @@ Pada muatan pertama `/demo` (`porphyry_synthetic`), kotak peringatan di atas kar
 - **Screen text (EN):** *"Schedule and NPV are based on the optimisation shell; bench-design material has not been fully scheduled/costed."*
 - **Bahasa Indonesia:**
   - **Kenapa muncul:** PitOpt menghitung NPV dan jadwal tahunan dari blok-blok di dalam *shell* hasil optimasi. Saat permukaan bench dibuat menerus (memperhalus tangga blok dan menambah lebar berm/ramp), volume batuan dan bijih bisa sedikit berbeda dari shell mentah.
-  - **Normal untuk dataset sintetis?** **Ya, normal.** Selalu muncul saat fitur desain bench aktif (`design.enabled: true`) pada ringkasan optimasi strategis.
+  - **Normal untuk dataset sintetis?** **Ya, normal.** Muncul saat desain bench aktif (`design.enabled: true`) tetapi jadwal desain belum dihitung. Bila jadwal desain sudah dihitung, yang muncul adalah `BASIS DESAIN RASTER` / `RASTER DESIGN BASIS`: layar menampilkan selisih NPV terhadap shell, sedangkan biaya ramp dan desain detail tetap belum dibuktikan.
   - **Yang dilakukan di data sendiri:** Buka layar `05 Hasil › Desain` dan `06 Desain Detail › Validasi` untuk memeriksa selisih persen batuan, bijih, dan nilai antara shell optimasi dan desain bench sebelum memakai angka NPV untuk laporan resmi atau *sign-off* Competent Person.
 - **English:**
   - **Why it appears:** PitOpt computes the headline production schedule and NPV from blocks inside the mathematical pit shell. Turning blocky shell steps into continuous benches, berms, and haul ramps adds or trims small wedges of material.
-  - **Normal for synthetic demo?** **Yes, normal.** Expected whenever bench design (`design.enabled: true`) is enabled on strategic optimisation results.
+  - **Normal for synthetic demo?** **Yes, normal.** Shown when bench design is enabled (`design.enabled: true`) but the design schedule has not been computed. Once it has, `BASIS DESAIN RASTER` / `RASTER DESIGN BASIS` appears instead: it gives the NPV difference from the shell, while ramp and detailed-design costs remain unproved.
   - **What to do on your own data:** Open `05 Results › Design` and `06 Detailed Design › Validation` to check the percentage variance in rock, ore, and value between the shell and practical bench design before using NPV figures for formal reporting.
 
 #### 2. `SUDUT DOMAIN` / `DOMAIN SLOPES` (`peringatan` / `warning` · link: `Desain`)

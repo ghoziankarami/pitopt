@@ -183,6 +183,20 @@ def reports_in_volume(econ: EconomicsConfig) -> bool:
     return all((p.grade_basis or econ.grade_basis) in VOLUMETRIC_MASS_BASES for p in econ.products)
 
 
+def material_basis(cfg: ProjectConfig) -> dict:
+    """Single source of truth for material/money reporting units across IO exporters."""
+    in_volume = bool(reports_in_volume(cfg.economics) or not cfg.block_model.density_known)
+    density_known = bool(cfg.block_model.density_known)
+    return {
+        "in_volume": in_volume,
+        "density_known": density_known,
+        "material_unit": "m3" if in_volume else "t",
+        "large_unit": "Mm3" if in_volume else "Mt",
+        "ratio_unit": "m3/m3" if in_volume else "t/t",
+        "currency": str(cfg.economics.currency or "USD").strip() or "USD",
+    }
+
+
 @dataclass
 class SlopeConfig:
     """
@@ -472,7 +486,7 @@ class ProjectConfig:
                 raise ValueError("block_model.density_known: false is only for kg/m3 or g/m3 grades without a density column")
             if per_tonne:
                 raise ValueError(f"economics.{per_tonne[0]} is charged per rock tonne, so the rock density (t/m3) is required")
-            if self.schedule.enabled and self.schedule.ore_capacity and self.schedule.basis != "volume":
+            if self.schedule.enabled and self.schedule.basis != "volume":
                 raise ValueError("schedule.basis must be 'volume' when the rock density is not known")
 
         for p in e.products:

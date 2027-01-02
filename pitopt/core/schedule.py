@@ -175,7 +175,8 @@ def schedule_production(
         raise ValueError("max_periods must be a positive integer")
     if not np.isfinite(discount_rate) or not 0 <= discount_rate < 1:
         raise ValueError("discount_rate must be in [0, 1)")
-    feed_column = "ore_tonnes" if capacity_basis == "tonnes" else "volume"
+    feed_vol_col = "feed_volume" if "feed_volume" in blocks.columns else "volume"
+    feed_column = "ore_tonnes" if capacity_basis == "tonnes" else feed_vol_col
     moved_column = "rock_tonnes" if capacity_basis == "tonnes" else "volume"
 
     if order is None:
@@ -229,6 +230,7 @@ def schedule_production(
     ore_only = scheduled[scheduled["_is_ore"]]
     report["ore_tonnes"] = ore_only.groupby("period")["ore_tonnes"].sum()
     report["ore_volume"] = ore_only.groupby("period")["volume"].sum()
+    report["feed_volume"] = ore_only.groupby("period")[feed_vol_col].sum()
     for column in product_columns:
         report[column] = ore_only.groupby("period")[column].sum()
     report = report.fillna(0.0)

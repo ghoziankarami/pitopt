@@ -148,6 +148,40 @@ def _run_native_window(root: Path, port: int) -> int | None:
     return 0
 
 
+def _parse_args(args: list[str]) -> tuple[bool, bool, str | None]:
+    """Parse desktop launcher arguments without accepting malformed flag usage."""
+    no_browser = bool(os.environ.get("PITOPT_NO_BROWSER"))
+    use_browser = bool(os.environ.get("PITOPT_USE_BROWSER"))
+    geosuite_import: str | None = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--no-browser":
+            no_browser = True
+        elif arg == "--browser":
+            use_browser = True
+        elif arg.startswith("-psn_"):
+            pass  # macOS LaunchServices process serial number
+        elif arg == "--geosuite-import":
+            if geosuite_import is not None:
+                raise ValueError("duplicate --geosuite-import argument")
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--geosuite-import requires a CSV file path")
+            geosuite_import = args[i + 1]
+            i += 1
+        elif arg.startswith("--geosuite-import="):
+            if geosuite_import is not None:
+                raise ValueError("duplicate --geosuite-import argument")
+            val = arg.split("=", 1)[1]
+            if not val:
+                raise ValueError("--geosuite-import requires a CSV file path")
+            geosuite_import = val
+        else:
+            raise ValueError(f"Unknown argument: {arg}")
+        i += 1
+    return no_browser, use_browser, geosuite_import
+
+
 def run(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     root = Path.home() / "PitOpt"
@@ -155,10 +189,31 @@ def run(argv: list[str] | None = None) -> int:
     if sys.stdout is None or sys.stderr is None or not sys.stdout.isatty():  # windowed / Finder launch: keep a log
         log = open(root / "app.log", "a", buffering=1, encoding="utf-8")  # noqa: SIM115 — lives for the process
         sys.stdout = sys.stderr = log
-    port = int(os.environ.get("PITOPT_PORT", "8765"))
-    no_browser = bool(os.environ.get("PITOPT_NO_BROWSER")) or ("--no-browser" in args)
-    use_browser = bool(os.environ.get("PITOPT_USE_BROWSER")) or ("--browser" in args)
+    try:
+        no_browser, use_browser, geosuite_import = _parse_args(args)
+    except ValueError as exc:
+        print(f"invalid launcher arguments: {exc}")
+        return 2
 
+    from pitopt import __version__
+    from pitopt.ui import onboard
+    from pitopt.ui.server import MAX_UPLOAD
+
+    try:
+        onboard.write_handoff_capability(root, __version__)
+    except OSError as exc:
+        print(f"capability marker skipped: {exc!r}")
+
+    # Handle --geosuite-import BEFORE already-running branch so active PitOpt receives the staged transfer.
+    if geosuite_import is not None:
+        try:
+            meta = onboard.stage_geosuite_handoff(root, Path(geosuite_import), max_bytes=MAX_UPLOAD)
+            print(f"GeoSuite handoff staged: token={meta['token']} file={meta['original_name']}")
+        except (OSError, ValueError, PermissionError) as exc:
+            print(f"GeoSuite handoff rejected: {exc}")
+            return 1
+
+    port = int(os.environ.get("PITOPT_PORT", "8765"))
     if pitopt_running(port):  # before seeding: never move folders a running server has open
         print(f"PitOpt already running on port {port}; opening it")
         if not no_browser:

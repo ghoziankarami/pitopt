@@ -158,6 +158,9 @@ def write_report(
     reserve_statement: pd.DataFrame | None = None,
     resource_reconciliation: pd.DataFrame | None = None,
     solver_label: str = "SciPy Dinic maximum closure",
+    currency: str = "USD",
+    material_unit: str = "t",
+    density_known: bool = True,
 ) -> None:
     doc = SimpleDocTemplate(
         path,
@@ -178,10 +181,21 @@ def write_report(
     story.append(
         Paragraph(
             f"<b>Coordinate System (CRS):</b> {escape(resolved_crs or 'Local / unspecified')} &nbsp;&nbsp;|&nbsp;&nbsp; "
-            f"<b>Vertical Datum:</b> {escape(resolved_datum or 'Local / unspecified')}",
+            f"<b>Vertical Datum:</b> {escape(resolved_datum or 'Local / unspecified')} &nbsp;&nbsp;|&nbsp;&nbsp; "
+            f"<b>Currency:</b> {escape(currency)} &nbsp;&nbsp;|&nbsp;&nbsp; "
+            f"<b>Material unit:</b> {escape(material_unit)}",
             BODY,
         )
     )
+    if material_unit == "m3" and not density_known:
+        story.append(
+            Paragraph(
+                "<b>Density note:</b> Rock density is unknown; material quantities are reported in cubic metres (m3). "
+                "Any internal density value of 1.0 is a volumetric placeholder and is not a measurement. "
+                "Product quantities remain in tonnes (t).",
+                BODY,
+            )
+        )
     story.append(Spacer(1, 6))
 
     story.append(Paragraph("Result", HEADING))
@@ -233,13 +247,23 @@ def write_report(
         )
     )
     story.append(Spacer(1, 4))
+    in_vol = material_unit == "m3"
+    pbp_view = pit_by_pit
+    if in_vol and not density_known and pit_by_pit is not None and not pit_by_pit.empty:
+        drop_cols = [c for c in ("rock_tonnes", "ore_tonnes", "waste_tonnes") if c in pit_by_pit.columns]
+        pbp_view = pit_by_pit.drop(columns=drop_cols)
     story.append(
         _table(
-            pit_by_pit,
+            pbp_view,
             {
                 "revenue_factor": ",.2f",
                 "blocks": ",.0f",
                 "volume": ",.0f",
+                "rock_m3": ",.0f",
+                "ore_m3": ",.0f",
+                "waste_m3": ",.0f",
+                "feed_m3": ",.0f",
+                "feed_volume": ",.0f",
                 "rock_tonnes": ",.0f",
                 "ore_tonnes": ",.0f",
                 "waste_tonnes": ",.0f",
@@ -267,20 +291,29 @@ def write_report(
             )
         )
         story.append(Spacer(1, 4))
+        pb_view = pushbacks
+        if in_vol and not density_known:
+            drop_cols = [c for c in ("ore_tonnes", "waste_tonnes", "value_per_tonne_mined") if c in pushbacks.columns]
+            pb_view = pushbacks.drop(columns=drop_cols)
         story.append(
             _table(
-                pushbacks,
+                pb_view,
                 {
                     "pushback": ",.0f",
                     "revenue_factor": ",.2f",
                     "blocks": ",.0f",
                     "volume": ",.0f",
+                    "rock_m3": ",.0f",
+                    "ore_m3": ",.0f",
+                    "waste_m3": ",.0f",
+                    "feed_m3": ",.0f",
                     "ore_tonnes": ",.0f",
                     "waste_tonnes": ",.0f",
                     "strip_ratio": ",.2f",
                     "value": ",.0f",
                     "cumulative_value": ",.0f",
                     "value_per_tonne_mined": ",.2f",
+                    "value_per_m3_mined": ",.2f",
                 },
             )
         )
@@ -297,16 +330,25 @@ def write_report(
             )
         )
         story.append(Spacer(1, 4))
+        sched_view = schedule
+        if in_vol and not density_known:
+            drop_cols = [c for c in ("rock_tonnes", "ore_tonnes", "waste_tonnes") if c in schedule.columns]
+            sched_view = schedule.drop(columns=drop_cols)
         story.append(
             _table(
-                schedule,
+                sched_view,
                 {
                     "period": ",.0f",
                     "blocks": ",.0f",
                     "volume": ",.0f",
+                    "rock_m3": ",.0f",
+                    "ore_m3": ",.0f",
+                    "waste_m3": ",.0f",
+                    "feed_m3": ",.0f",
                     "rock_tonnes": ",.0f",
                     "ore_tonnes": ",.0f",
                     "ore_volume": ",.0f",
+                    "feed_volume": ",.0f",
                     "waste_tonnes": ",.0f",
                     "strip_ratio": ",.2f",
                     "cash_flow": ",.0f",
@@ -330,9 +372,13 @@ def write_report(
             )
         )
         story.append(Spacer(1, 4))
+        sens_view = sensitivity
+        if in_vol and not density_known:
+            drop_cols = [c for c in ("ore_tonnes", "waste_tonnes") if c in sensitivity.columns]
+            sens_view = sensitivity.drop(columns=drop_cols)
         story.append(
             _table(
-                sensitivity,
+                sens_view,
                 {
                     "price_factor": ",.2f",
                     "value": ",.0f",

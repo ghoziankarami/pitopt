@@ -263,6 +263,8 @@ def write_interactive_3d(
     *,
     crs: str | None = None,
     vertical_datum: str | None = None,
+    material_unit: str | None = None,
+    currency: str | None = None,
 ) -> None:
     """Self-contained HTML: rotate, zoom, toggle each pushback shell. The
     vertical exaggeration can be changed live from the aspect buttons."""
@@ -317,14 +319,24 @@ def write_interactive_3d(
         metadata.append(f'<meta name="crs" content="{escape(str(crs), quote=True)}">')
     if vertical_datum:
         metadata.append(f'<meta name="vertical-datum" content="{escape(str(vertical_datum), quote=True)}">')
+    if material_unit:
+        metadata.append(f'<meta name="material-unit" content="{escape(str(material_unit), quote=True)}">')
+    if currency:
+        metadata.append(f'<meta name="currency" content="{escape(str(currency), quote=True)}">')
     if metadata:
         html = Path(path).read_text(encoding="utf-8")
         html = html.replace("<head>", "<head>\n" + "\n".join(metadata), 1)
         Path(path).write_text(html, encoding="utf-8")
 
 
-def pushback_table(blocks: pd.DataFrame, labels: dict[int, str], products: list[str]) -> pd.DataFrame:
-    """Incremental tonnes and value per pushback, at the planning price."""
+def pushback_table(
+    blocks: pd.DataFrame,
+    labels: dict[int, str],
+    products: list[str],
+    *,
+    in_volume: bool = False,
+) -> pd.DataFrame:
+    """Incremental tonnes (and m3 in volumetric mode) and value per pushback, at the planning price."""
     rows = []
     cumulative_value = 0.0
     for n, text in sorted(labels.items()):
@@ -347,13 +359,31 @@ def pushback_table(blocks: pd.DataFrame, labels: dict[int, str], products: list[
             "cumulative_value": cumulative_value,
             "value_per_tonne_mined": value / rock_t if rock_t > 0 else 0.0,
         }
+        if in_volume:
+            rock_m3 = float(phase["volume"].sum())
+            ore_m3 = float(ore["volume"].sum())
+            waste_m3 = rock_m3 - ore_m3
+            feed_m3 = float(ore["feed_volume"].sum()) if "feed_volume" in ore.columns else ore_m3
+            row.update({
+                "rock_m3": rock_m3,
+                "ore_m3": ore_m3,
+                "waste_m3": waste_m3,
+                "feed_m3": feed_m3,
+                "value_per_m3_mined": value / rock_m3 if rock_m3 > 0 else 0.0,
+            })
         for name in products:
             row[f"{name}_tonnes"] = float(ore[f"{name}_tonnes"].sum())
         rows.append(row)
     return pd.DataFrame(rows)
 
 
-def input_summary(blocks: pd.DataFrame, grade_columns: list[str], elevation_grid: np.ndarray | None) -> pd.DataFrame:
+def input_summary(
+    blocks: pd.DataFrame,
+    grade_columns: list[str],
+    elevation_grid: np.ndarray | None,
+    *,
+    density_known: bool = True,
+) -> pd.DataFrame:
     """What went in: extents, block counts and grade by domain and class."""
     rows = [
         ("Blocks used", f"{len(blocks):,}", ""),
@@ -362,8 +392,11 @@ def input_summary(blocks: pd.DataFrame, grade_columns: list[str], elevation_grid
         ("RL range", f"{blocks['z'].min():,.2f} – {blocks['z'].max():,.2f}", "m"),
         ("Block size", f"{blocks['dx'].iloc[0]:g} x {blocks['dy'].iloc[0]:g} x {blocks['dz'].iloc[0]:g}", "m"),
         ("Total volume", f"{blocks['volume'].sum():,.0f}", "m3"),
-        ("Total tonnes", f"{blocks['rock_tonnes'].sum():,.0f}", "t"),
     ]
+    if density_known:
+        rows.append(("Total tonnes", f"{blocks['rock_tonnes'].sum():,.0f}", "t"))
+    else:
+        rows.append(("Rock density", "unknown (internal 1.0 is not a measurement)", ""))
     if elevation_grid is not None and np.isfinite(elevation_grid).any():
         rows.append(("Topography RL", f"{np.nanmin(elevation_grid):,.2f} – {np.nanmax(elevation_grid):,.2f}", "m"))
     frame = pd.DataFrame(rows, columns=["Item", "Value", "Unit"])
