@@ -8,12 +8,12 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import anyio
 import pytest
 import yaml
 
 import pitopt
 
+anyio = pytest.importorskip("anyio")
 mcp_client_stdio = pytest.importorskip("mcp.client.stdio")
 mcp_session_mod = pytest.importorskip("mcp.client.session")
 
