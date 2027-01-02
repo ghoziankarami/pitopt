@@ -106,17 +106,22 @@ function field(path, label, unit, type, hint, opt, errs) {
     const shown = v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : v;
     input = `<input id="${esc(id)}" type="text" data-on="pset" data-path="${path}" data-t="${type === "list" ? "list" : opt === "csv" ? "csv" : type === "string" ? "string" : type === "optnum" || opt === "optnum" ? "optnum" : "num"}" value="${esc(shown)}" ${type === "num" || type === "optnum" ? 'inputmode="decimal"' : ""} ${dis}>`;
   }
-  return `<div class="fld ${pv?.source === "asumsi" ? "assume" : ""} ${changed ? "changed" : ""} ${err ? "err" : ""}"><label for="${esc(id)}">${esc(label)} ${unit ? `<span class="muted xs">${esc(unit)}</span>` : ""} <span class="grow"></span>${tag}</label>${input}${err ? `<div class="hint bad">${esc(err[1])}</div>` : hint ? `<div class="hint">${esc(hint)}</div>` : ""}${pv?.note && !err ? `<div class="hint">${esc(pv.note)}${pv.ref ? ` · <span class="num">${esc(pv.ref)}</span>` : ""}</div>` : ""}</div>`;
+  return `<div class="fld ${pv?.source === "asumsi" ? "assume" : ""} ${changed ? "changed" : ""} ${err ? "err" : ""}"><label for="${esc(id)}">${esc(label)} ${unit ? `<span class="muted xs">${esc(resolveUnit(unit))}</span>` : ""} <span class="grow"></span>${tag}</label>${input}${err ? `<div class="hint bad">${esc(err[1])}</div>` : hint ? `<div class="hint">${esc(hint)}</div>` : ""}${pv?.note && !err ? `<div class="hint">${esc(pv.note)}${pv.ref ? ` · <span class="num">${esc(pv.ref)}</span>` : ""}</div>` : ""}</div>`;
 }
 function flat(o, pre = "", out = {}) { for (const [k, v] of Object.entries(o || {})) { if (v && typeof v === "object" && !Array.isArray(v)) flat(v, pre + k + ".", out); else out[pre + k] = v; } return out; }
+
+const cfgCur = () => S.cfg?.resolved?.economics?.currency || "USD";
+const cfgCapUnit = () => S.cfg?.resolved?.schedule?.basis === "volume" ? "m³/periode" : "t/periode";
+const resolveUnit = (u) => String(u || "").replace(/\bUSD\b/g, cfgCur()).replace("t/periode", cfgCapUnit());
 
 function productsTable(errs) {
   const prods = S.cfg.resolved.economics.products || [];
   const der = ui.derived || S.cfg.derived || {};
   const demo = isDemo();
+  const c = cfgCur();
   const cell = (name, rowIdx, key, colId, w = 84) => { const { path, value } = prodVal(name, key); const id = fieldId(path); return `<td><input id="${esc(id)}" type="text" style="width:${w}px;text-align:right" class="${path in S.draft ? "chg" : ""}" data-on="pset" data-path="${path}" data-t="num" aria-labelledby="prod-row-${rowIdx} ${colId}" value="${esc(value ?? "")}" ${demo ? "disabled" : ""}></td>`; };
-  return `<div style="overflow:auto"><table class="t"><thead><tr><th class="l">Produk</th><th id="prod-col-price">Harga</th><th class="l">Satuan</th><th id="prod-col-rec">Recovery pabrik</th><th id="prod-col-proc">Biaya proses USD/t</th><th id="prod-col-sell">Biaya jual USD/m³</th><th>Margin/ t umpan</th></tr></thead><tbody>
-    ${prods.map((p, idx) => `<tr><td class="l" id="prod-row-${idx}"><b>${esc(p.name)}</b></td>${cell(p.name, idx, "price", "prod-col-price")}<td class="l muted">USD/${esc(p.price_unit)}</td>${cell(p.name, idx, "plant_recovery", "prod-col-rec", 70)}${cell(p.name, idx, "processing_cost_per_tonne", "prod-col-proc")}${cell(p.name, idx, "selling_cost_per_volume", "prod-col-sell")}<td class="num ${(der.margins?.[p.name] ?? 0) < 0 ? "bad" : ""}">${der.margins?.[p.name] != null ? fmt(der.margins[p.name], 2) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div style="overflow:auto"><table class="t"><thead><tr><th class="l">Produk</th><th id="prod-col-price">Harga</th><th class="l">Satuan</th><th id="prod-col-rec">Recovery pabrik</th><th id="prod-col-proc">Biaya proses ${esc(c)}/t</th><th id="prod-col-sell">Biaya jual ${esc(c)}/m³</th><th>Margin/t produk</th></tr></thead><tbody>
+    ${prods.map((p, idx) => `<tr><td class="l" id="prod-row-${idx}"><b>${esc(p.name)}</b></td>${cell(p.name, idx, "price", "prod-col-price")}<td class="l muted">${esc(c)}/${esc(p.price_unit)}</td>${cell(p.name, idx, "plant_recovery", "prod-col-rec", 70)}${cell(p.name, idx, "processing_cost_per_tonne", "prod-col-proc")}${cell(p.name, idx, "selling_cost_per_volume", "prod-col-sell")}<td class="num ${(der.margins?.[p.name] ?? 0) < 0 ? "bad" : ""}">${der.margins?.[p.name] != null ? fmt(der.margins[p.name], 2) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 export function render() {
@@ -139,7 +144,43 @@ export function render() {
   ${errs.length ? `<div class="banner bad" style="margin-bottom:16px"><b>${errs.length} masalah sebelum run:</b> ${errs.map((e) => esc(e[1])).join(" ")}</div>` : ""}
   <div class="split psplit"><div>${body}</div>
    <aside class="card" style="position:sticky;top:16px;align-self:start"><div class="cardhead"><h2>Turunan langsung</h2></div>
-    <div class="kv">${Object.entries(d.margins || {}).map(([k, v]) => `<span>Margin ${esc(k)}</span><span class="${v < 0 ? "bad" : ""}">${fmt(v, 2)} USD/t</span>`).join("")}
+    <div class="kv">${Object.entries(d.margins || {}).map(([k, v]) => `<span>Margin ${esc(k)}</span><span class="${v < 0 ? "bad" : ""}">${fmt(v, 2)} ${esc(cfgCur())}/t</span>`).join("")}
+     ${Object.entries(d.cutoffs || {}).map(([k, v]) => {
+       const reasonMap = {
+         "rock density is not known": "densitas batuan tidak diketahui",
+         "density column is not loaded": "kolom densitas belum dimuat",
+         "density varies across blocks": "densitas bervariasi antar blok",
+         "density column contains missing, non-finite, or non-positive values": "kolom densitas tidak valid",
+         "configured density is invalid": "densitas konfigurasi tidak valid",
+         "recovery varies by domain": "recovery bervariasi per domain",
+         "processing cost varies by domain": "biaya proses bervariasi per domain",
+       };
+       const rawReason = v == null ? (d.cutoff_reasons?.[k] || "") : "";
+       const reason = rawReason ? (reasonMap[rawReason] || rawReason) : "";
+       return `<span>Cutoff ${esc(k)}</span><span class="${v == null ? "muted" : ""}" ${reason ? `title="${esc(reason)}"` : ""}>${v == null ? `tidak tersedia${reason ? ` (${esc(reason)})` : ""}` : fmt(v, 4)}</span>`;
+     }).join("")}
+     ${(() => {
+       const srcMap = {
+         config: "konfigurasi",
+         column_uniform: "kolom seragam",
+         column_varying: "kolom bervariasi",
+         column_unloaded: "kolom belum dimuat",
+         column_invalid: "kolom tidak valid",
+         unknown: "tidak diketahui",
+         config_invalid: "konfigurasi tidak valid",
+       };
+       if (d.cutoff_density_source) {
+         const srcLabel = srcMap[d.cutoff_density_source] || d.cutoff_density_source;
+         const txt = d.cutoff_density != null ? `${fmt(d.cutoff_density, 2)} t/m³ (${esc(srcLabel)})` : esc(srcLabel);
+         return `<span>Sumber densitas cutoff</span><span>${txt}</span>`;
+       }
+       const bm = S.cfg?.resolved?.block_model;
+       const rho = cur("block_model.density");
+       if (bm && !bm.density_col && bm.density_known !== false && rho != null && rho !== "" && Number.isFinite(Number(rho)) && Number(rho) > 0) {
+         return `<span>Sumber densitas cutoff</span><span>${fmt(Number(rho), 2)} t/m³ (konfigurasi)</span>`;
+       }
+       return "";
+     })()}
      <span>Level template</span><span>${d.template_levels ?? "–"}</span><span>Sudut efektif sumbu</span><span>${fmt(d.effective_axis_deg, 1)}°</span><span>Sudut efektif diagonal</span><span>${fmt(d.effective_diagonal_deg, 1)}°</span></div>
     <p class="xs muted" style="margin:12px 0 0">Angka ini dihitung ulang server dari parameter yang sedang diedit, tanpa menjalankan optimasi.</p></aside></div></div>`;
 }

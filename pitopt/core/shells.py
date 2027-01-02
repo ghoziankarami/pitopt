@@ -42,6 +42,7 @@ def _shell_stats(planning: pd.DataFrame, in_pit: np.ndarray, econ: EconomicsConf
     volume = float(pit["volume"].sum())
     rock_tonnes = float(pit["rock_tonnes"].sum())
     ore_volume = float(ore["volume"].sum())
+    feed_volume = float(ore["feed_volume"].sum()) if "feed_volume" in ore.columns else ore_volume
     ore_tonnes = float(ore["ore_tonnes"].sum())
     waste_tonnes = rock_tonnes - float(ore["rock_tonnes"].sum())
 
@@ -51,6 +52,7 @@ def _shell_stats(planning: pd.DataFrame, in_pit: np.ndarray, econ: EconomicsConf
         "volume": volume,
         "rock_tonnes": rock_tonnes,
         "ore_volume": ore_volume,
+        "feed_volume": feed_volume,
         "ore_tonnes": ore_tonnes,
         "waste_tonnes": waste_tonnes,
         "strip_ratio": waste_tonnes / ore_tonnes if ore_tonnes > 0 else float("nan"),

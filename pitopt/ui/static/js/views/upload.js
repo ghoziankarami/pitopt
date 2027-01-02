@@ -3,7 +3,7 @@
 // New project & 1-screen Quick Pit Estimation: sample/CSV → instant pre-validation & RAM → run → KPI & 3D.
 import { S, notify, loadProjects2, select, ensureGrids3d } from "../store.js";
 import { A } from "../actions.js";
-import { fmt, fmtInt, mUSD, mt, pcts, esc, api, qs, toast, tr } from "../util.js";
+import { fmt, fmtInt, mUSD, mt, pcts, esc, api, qs, toast, tr, reportUnits, unitLabels, matAmt, srAmt } from "../util.js";
 import { pageHead, kpi } from "./common.js";
 import { pollJob } from "../run.js";
 import { t } from "../i18n.js";
@@ -14,13 +14,159 @@ const fresh = () => ({
   map: {}, size: {}, density: "", uniques: {}, include_classes: [], ore_domains: [],
   eco: { grade_basis: "mass_percent", mining_recovery: 1, dilution: 0, royalty_rate: 0, mining_cost_per_tonne: "", processing_cost_per_tonne: 0 },
   products: [{ name: "", grade_col: "", price: "", price_unit: "t", plant_recovery: 1, processing_cost_per_tonne: 0, selling_cost_per_tonne: 0, density: "" }],
-  rb: { target: { dx: "", dy: "", dz: "" }, parent: { dx: "", dy: "", dz: "" }, grades: [], strip: false, busy: false, err: null, result: null },
+  rb: { target: { dx: "", dy: "", dz: "" }, parent: { dx: "", dy: "", dz: "" }, grades: [], grade_bases: {}, strip: false, busy: false, err: null, result: null },
   crs: "", vertical_datum: "", volume_col: "", unestimated_action: "reject", slope_angle: 45, capacity: "", total_capacity: "", periods: "", discount_rate: 0.1, bench_height: "", bench_face_angle: 65, ramp_truck_width: 6.5, touched: new Set(),
   ram: null, ramBusy: false, quickProject: null,
 });
 let w = fresh();
+let gs = null;
 let plotlyLoader = null;
 const slug = () => (w.slug || w.title).trim().toLowerCase().replace(/[^0-9a-z_-]+/g, "_").replace(/^_+|_+$/g, "");
+
+function gsSlug(text) {
+  return String(text || "").trim().toLowerCase().replace(/[^0-9a-z_-]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+function initGeoSuiteAnswers(preview) {
+  return {
+    product_name: "",
+    grade_unit: "",
+    price: "",
+    price_unit: "",
+    currency: "",
+    cost_basis: preview.volumetric ? "m3" : "t",
+    mining_cost: "",
+    processing_cost: "",
+    rehabilitation_cost: "",
+    selling_cost: "",
+    royalty_rate: "",
+    mining_recovery: "",
+    dilution: "",
+    plant_recovery: "",
+    density: "",
+    overall_slope_deg: "",
+    ore_capacity: "",
+    periods: "",
+    discount_rate: "",
+    unestimated_action: "",
+  };
+}
+
+export function isGeoSuiteBusy() {
+  return Boolean(gs?.busy);
+}
+
+export async function openGeoSuiteStaged(data) {
+  if (!data || !data.upload_id || !data.preview || S.demoMode || gs?.busy) return;
+  if (gs?.upload_id && gs.upload_id !== data.upload_id) {
+    const oldId = gs.upload_id;
+    gs = null;
+    try {
+      await api("/api/geosuite/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: oldId }),
+      });
+    } catch { /* ignore cleanup error */ }
+  }
+  const p = data.preview;
+  const fname = data.file_name || p.file_name || "model.csv";
+  const defaultName = p.project_name || fname.replace(/\.csv$/i, "").replace(/[_-]+/g, " ").trim() || "GeoSuite Project";
+  gs = {
+    upload_id: data.upload_id,
+    file_name: fname,
+    preview: p,
+    project_name: defaultName,
+    default_name: defaultName,
+    grade_col: p.grade_col || "",
+    answers: initGeoSuiteAnswers(p),
+    error: null,
+    questions: [],
+    busy: false,
+    profileKey: "",
+    profile: null,
+    profileApplied: false,
+    approvedProfileKeys: [],
+  };
+  location.hash = "#/unggah";
+  notify();
+}
+
+export async function openGeoSuiteFile(file) {
+  if (!file || S.demoMode) return;
+  if (gs?.upload_id) {
+    const oldId = gs.upload_id;
+    gs = null;
+    try {
+      await api("/api/geosuite/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: oldId }),
+      });
+    } catch { /* ignore cleanup error */ }
+  }
+  w.error = null;
+  w.progress = { kind: "block", name: file.name, pct: 0 };
+  notify();
+  const res = await new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/geosuite/upload?${qs({ name: file.name })}`);
+    xhr.setRequestHeader("X-PitOpt", "1");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) { w.progress.pct = e.loaded / e.total; notify(); }
+    };
+    xhr.onload = () => {
+      let data;
+      try { data = JSON.parse(xhr.responseText); } catch { data = { error: "respon tidak valid" }; }
+      resolve({ status: xhr.status, data });
+    };
+    xhr.onerror = () => resolve({ status: 0, data: { error: "Unggah gagal (koneksi)." } });
+    xhr.send(file);
+  });
+  w.progress = null;
+  if (res.status !== 200) {
+    w.error = res.data?.error || "Unggah gagal";
+    location.hash = "#/unggah";
+    notify();
+    return;
+  }
+  if (res.data.is_geosuite_audit && res.data.preview) {
+    const p = res.data.preview;
+    const defaultName = p.project_name || file.name.replace(/\.csv$/i, "").replace(/[_-]+/g, " ").trim() || "GeoSuite Project";
+    gs = {
+      upload_id: res.data.upload_id,
+      file_name: res.data.file_name,
+      preview: p,
+      project_name: defaultName,
+      default_name: defaultName,
+      grade_col: p.grade_col || "",
+      answers: initGeoSuiteAnswers(p),
+      error: null,
+      questions: [],
+      busy: false,
+      profileKey: "",
+      profile: null,
+      profileApplied: false,
+      approvedProfileKeys: [],
+    };
+    location.hash = "#/unggah";
+    notify();
+    return;
+  }
+  // Not a GeoSuite audit CSV: clean up staging ID if server returned one, and route to legacy wizard.
+  if (res.data.upload_id) {
+    try {
+      await api("/api/geosuite/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: res.data.upload_id }),
+      });
+    } catch { /* ignore cleanup error */ }
+  }
+  gs = null;
+  location.hash = "#/unggah";
+  uploadLegacy(file, "block");
+}
 
 function ensureQuickTitle(prefix = "Quick Pit") {
   if (!slug()) {
@@ -38,7 +184,15 @@ function loadPlotly() {
   }));
 }
 
-function upload(file, kind) {
+async function upload(file, kind) {
+  if (kind === "block") {
+    await openGeoSuiteFile(file);
+    return;
+  }
+  uploadLegacy(file, kind);
+}
+
+function uploadLegacy(file, kind) {
   if (w.mode === "quick") ensureQuickTitle("Quick Pit");
   const project = slug();
   if (!project) return toast("Isi nama proyek dulu.");
@@ -58,6 +212,21 @@ function upload(file, kind) {
   xhr.send(file);
 }
 
+const _RB_QA_COL_RE = /^(KRIGE_?VAR|KRIG_?VAR|NEAR_?DIST|N_?NEIGHBORS?|N_?HOLES?|NSAMP|N_?COMP|PASS|SUPPORT_VOLUME_M3|KV|KE|SLOPE_EFF|VOLUME|FILL|EST_PASS|SEARCH_PASS)$/i;
+
+function _rbStructuralSet() {
+  const m = w.map || {};
+  return new Set([m.x_col, m.y_col, m.z_col, m.density_col, m.dx_col, m.dy_col, m.dz_col, w.volume_col].filter(Boolean));
+}
+
+function _pruneRbGrades() {
+  const skip = _rbStructuralSet();
+  w.rb.grades = (w.rb.grades || []).filter((c) => !skip.has(c));
+  for (const col of Object.keys(w.rb.grade_bases || {})) {
+    if (!w.rb.grades.includes(col)) delete w.rb.grade_bases[col];
+  }
+}
+
 async function acceptBlock(res) {
   const info = res.inspect;
   if (info.kind === "surface" || info.kind === "surface_csv") { w.error = "Berkas ini terlihat seperti topografi, bukan model blok. Unggah di kotak Topografi."; return; }
@@ -68,8 +237,8 @@ async function acceptBlock(res) {
   w.size = { dx: info.spacing?.x || "", dy: info.spacing?.y || "", dz: info.spacing?.z || "" };
   w.bench_height = info.spacing?.z || "";
   w.volume_col = "";
-  const skip = new Set([w.map.x_col, w.map.y_col, w.map.z_col, w.map.density_col, w.map.dx_col, w.map.dy_col, w.map.dz_col]);
-  w.rb = { ...fresh().rb, grades: (info.numeric || []).filter((c) => !skip.has(c)) };
+  const skip = _rbStructuralSet();
+  w.rb = { ...fresh().rb, grades: (info.numeric || []).filter((c) => !skip.has(c) && !_RB_QA_COL_RE.test(c)) };
   const grades = Object.keys(info.stats || {}).filter((c) => c !== w.map.density_col);
   if (grades.length === 1 && !w.products[0].grade_col) { w.products[0].grade_col = grades[0]; w.products[0].name ||= grades[0].replace(/_?(PCT|PPM|GPT)$/i, ""); }
   w.warnings = [...(info.warnings || [])];
@@ -198,14 +367,15 @@ function renderQuick() {
     resultCard = `<div class="card" style="margin-top:16px"><div class="banner bad small">${esc(S.job.error)}</div></div>`;
   } else if (hasQuickResults) {
     const r = S.results, k = r.kpis;
+    const u = reportUnits(r), L = unitLabels(u);
     resultCard = `<div class="card" style="margin-top:16px">
       <div class="cardhead"><h2>3 · Ringkasan KPI &amp; Pratinjau 3D</h2><span class="lbl">RF ${fmt(k.final_rf, 2)} · ${k.periods ?? "–"} periode</span></div>
       <div class="grid g3">
-        ${kpi("NPV rencana", mUSD(k.npv_plan), "jt USD", `diskonto ${pcts(k.discount_rate, 0)}/tahun`, "", "accent")}
-        ${kpi("Nilai tak terdiskonto", mUSD(k.value_undiscounted), "jt USD", `RF ${fmt(k.final_rf, 2)}`)}
-        ${kpi("Rock", mt(k.rock_t), "Mt", "total material tergali")}
-        ${kpi("Umpan (ore)", mt(k.ore_t), "Mt", `strip ratio ${fmt(k.strip_ratio, 2)} t/t`)}
-        ${kpi("Waste", mt(k.waste_t), "Mt", "")}
+        ${kpi("NPV rencana", mUSD(k.npv_plan), esc(L.moneyM), `diskonto ${pcts(k.discount_rate, 0)}/tahun`, "", "accent")}
+        ${kpi("Nilai tak terdiskonto", mUSD(k.value_undiscounted), esc(L.moneyM), `RF ${fmt(k.final_rf, 2)}`)}
+        ${kpi("Rock", mt(matAmt(k, "rock", u)), esc(L.matM), "total material tergali")}
+        ${kpi("Umpan (ore)", mt(matAmt(k, "ore", u)), esc(L.matM), `strip ratio ${fmt(srAmt(k, u), 2)} ${esc(L.sr)}`)}
+        ${kpi("Waste", mt(matAmt(k, "waste", u)), esc(L.matM), "")}
         ${kpi("Kedalaman maks", fmt(k.max_depth_m, 0), "m", `crest RL ${fmt(k.crest_rl, 1)} · toe RL ${fmt(k.toe_rl, 1)}`)}
       </div>
       <div id="quick-plot3d" style="height:400px;margin-top:16px;border:1px solid var(--line);border-radius:6px"></div>
@@ -248,6 +418,133 @@ function renderQuick() {
   </div>${paramsCard}${resultCard}`;
 }
 
+function renderGeoSuiteReview() {
+  const p = gs.preview;
+  const a = gs.answers;
+  const costBasis = a.cost_basis || (p.volumetric ? "m3" : "t");
+  const isVol = p.volumetric || a.grade_unit === "kg/m3" || a.grade_unit === "g/m3";
+  const capBasis = isVol ? "m3" : "t";
+  const needsDensity = !p.density_known && (!p.volumetric || costBasis === "t");
+  const needsUnest = p.unestimated_blocks > 0;
+  const availCols = p.available_grade_cols || [];
+  const gradeOpts = availCols.length
+    ? `${!gs.grade_col ? `<option value="" selected>${t("— pilih —")}</option>` : ""}${availCols.map((c) => `<option value="${esc(c)}" ${c === gs.grade_col ? "selected" : ""}>${esc(c)}</option>`).join("")}`
+    : "";
+  const metalText = p.contained_t != null ? `${fmt(p.contained_t, 2)} t` : t("menunggu parameter");
+  const selMetal = p.selection?.selected_metal_t != null ? `${fmt(p.selection.selected_metal_t, 2)} t` : "–";
+  const sup = p.support || {};
+  const densLabel = p.density_known
+    ? `${t("tersedia")} (${esc(p.density_source || "csv")})`
+    : `${t("tidak diketahui")} (${esc(p.density_source || "absent")})`;
+  const gsFld = (id, label, input, hint = "") => `<div class="fld"><label for="gs-${esc(id)}">${label}</label>${input}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+  const gsInput = (key, ph = "", mode = "decimal") => `<input id="gs-${esc(key)}" data-gs="${esc(key)}" data-input="gsInput" data-on="gsSet" type="text" inputmode="${mode}" value="${esc(a[key] ?? "")}" placeholder="${esc(ph)}">`;
+  const gsSel = (key, opts, blank = "— pilih —") => `<select id="gs-${esc(key)}" data-gs="${esc(key)}" data-on="gsSet">${blank === null ? "" : `<option value="">${blank}</option>`}${opts.map(([val, lbl]) => `<option value="${esc(val)}" ${String(a[key] ?? "") === String(val) ? "selected" : ""}>${esc(lbl)}</option>`).join("")}</select>`;
+  const questionsHtml = (gs.questions || []).length
+    ? `<ul class="small" style="margin:6px 0 0;padding-left:18px">${gs.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>`
+    : "";
+  const errBanner = gs.error
+    ? `<div class="banner bad small" style="margin-bottom:12px" role="alert"><div>${esc(gs.error)}</div>${questionsHtml}</div>`
+    : "";
+  const clsSummary = Object.entries(p.classes || {}).map(([k, v]) => `${k}: ${fmtInt(v)}`).join(", ");
+  const headerActions = `<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" type="button" data-act="gsReplace" ${gs.busy ? "disabled" : ""}>Ganti berkas</button><button class="btn" type="button" data-act="gsCancel" ${gs.busy ? "disabled" : ""}>Batal</button></div>`;
+  const blockSizeStr = (p.block_size || []).map((v) => fmt(v, 1)).join(" × ");
+  const localProfileOpts = [];
+  for (const proj of S.projects || []) {
+    if (proj.kind !== "user") continue;
+    for (const sc of proj.scenarios || []) {
+      const val = `${proj.id}::${sc.id}`;
+      const tags = [proj.commodity, proj.domain, proj.revision ? `Rev. ${proj.revision}` : ""].filter(Boolean).join(" · ");
+      const lbl = `${proj.title || proj.id} — ${sc.label || sc.id}${tags ? ` (${tags})` : ""}`;
+      localProfileOpts.push(`<option value="${esc(val)}" ${gs.profileKey === val ? "selected" : ""}>${esc(lbl)}</option>`);
+    }
+  }
+  const prof = gs.profile;
+  const profileBody = !prof ? "" : (() => {
+    const openBtn = prof.same_project
+      ? `<div class="banner ok small" style="margin-top:8px"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;width:100%"><span class="grow">Identitas model cocok dengan proyek lokal ini.</span><button class="btn primary" type="button" data-act="gsOpenExisting">Buka proyek yang sama</button></div></div>`
+      : "";
+    const diffRows = (prof.changes || []).map((ch) => `<tr><td class="l">${esc(ch.field)}</td><td class="num">${esc(ch.old ?? "–")}</td><td class="num">${esc(ch.new ?? "–")}</td></tr>`).join("");
+    const diffTbl = diffRows
+      ? `<div style="overflow:auto;margin-top:8px"><table class="t"><thead><tr><th class="l">Atribut</th><th>Sebelumnya</th><th>Baru</th></tr></thead><tbody>${diffRows}</tbody></table></div>`
+      : "";
+    const suggEntries = Object.entries(prof.suggestions || {});
+    const suggRows = suggEntries.map(([k, info]) => `<tr><td class="l num">${esc(k)}</td><td class="num">${esc(info.value)}</td><td class="l">${esc(info.unit || "–")}</td><td class="l">${esc(info.source || "–")}</td></tr>`).join("");
+    const suggTbl = suggRows
+      ? `<div style="overflow:auto;margin-top:8px"><table class="t"><thead><tr><th class="l">Parameter diusulkan</th><th>Nilai</th><th class="l">Satuan</th><th class="l">Sumber</th></tr></thead><tbody>${suggRows}</tbody></table></div>`
+      : "";
+    const clearedEntries = Object.entries(prof.cleared || {});
+    const clearedHtml = clearedEntries.length
+      ? `<div class="small muted" style="margin-top:8px"><b>Tidak disalin:</b> ${clearedEntries.map(([k, why]) => `${esc(k)} (<span>${esc(why)}</span>)`).join(", ")}</div>`
+      : "";
+    const applyBtn = !prof.same_project && suggEntries.length
+      ? `<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn ${gs.profileApplied ? "" : "primary"}" type="button" data-act="gsApplyProfile" ${gs.busy ? "disabled" : ""}>${gs.profileApplied ? "Usulan telah diterapkan" : "Terapkan usulan yang disetujui"}</button></div>`
+      : "";
+    return `${openBtn}${diffTbl}${suggTbl}${clearedHtml}${applyBtn}`;
+  })();
+  const profileCard = `<div class="card" style="margin-bottom:16px">
+    <div class="cardhead"><h2>Profil proyek lokal</h2><span class="lbl">opsional dengan persetujuan</span></div>
+    <div class="fld"><label for="gs-profile">Pilih profil pengaturan</label><select id="gs-profile" data-gs="profile" data-on="gsProfilePick" ${gs.busy ? "disabled" : ""}><option value="">Mulai kosong</option>${localProfileOpts.join("")}</select></div>
+    ${profileBody}
+  </div>`;
+  return `<div class="page">${pageHead("Tinjau model GeoSuite", esc(gs.file_name), headerActions)}
+    ${errBanner}
+    ${profileCard}
+    <div class="grid g2">
+      <div class="card">
+        <div class="cardhead"><h2>Ringkasan model</h2><span class="lbl">${esc(p.source_sha256 ? p.source_sha256.slice(0, 12) : "")}</span></div>
+        <div class="kv">
+          <span>Berkas sumber</span><span class="num">${esc(gs.file_name)}</span>
+          <span>Revisi estimasi</span><span class="num">${esc(p.revision || "–")}${p.source_revision ? ` (sumber ${esc(p.source_revision)})` : ""}</span>
+          <span>Komoditas / elemen</span><span>${esc(p.product_name || "–")}${p.element ? ` (${esc(p.element)})` : ""}</span>
+          <span>Domain</span><span>${esc(p.domain || (p.domains || []).join(", ") || "–")}</span>
+          <span>Jumlah blok</span><span class="num">${fmtInt(p.blocks)}</span>
+          <span>Ukuran blok</span><span class="num">${esc(blockSizeStr)} m</span>
+          <span>Kolom kadar</span><span>${gradeOpts ? `<select id="gs-grade_col" data-gs="grade_col" data-on="gsGradeCol" aria-label="Kolom kadar">${gradeOpts}</select>` : esc(gs.grade_col || "–")}</span>
+          <span>Satuan kadar</span><span>${esc(p.grade_unit || "–")}</span>
+          <span>Produk di model</span><span class="num">${esc(metalText)}</span>
+          <span>Seleksi GeoSuite</span><span class="num">${esc(selMetal)}</span>
+          <span>CRS</span><span>${esc(p.crs || "–")}</span>
+          <span>Densitas</span><span>${densLabel}</span>
+          <span>Dukungan solid</span><span>${esc(sup.status || "–")} (${fmt(sup.total_support_m3 || 0, 0)} m³)</span>
+          ${clsSummary ? `<span>Kelas skrining</span><span>${esc(clsSummary)}</span>` : ""}
+        </div>
+        ${(p.warnings || []).map((msg) => `<div class="banner warn small" style="margin-top:8px">${esc(msg)}</div>`).join("")}
+      </div>
+      <div class="card">
+        <div class="cardhead"><h2>Lengkapi parameter proyek</h2><span class="lbl">tanpa nilai bawaan diam-diam</span></div>
+        <div class="pgrid gs-form">
+          ${gsFld("project_name", "Nama proyek", `<input id="gs-project_name" data-gs="project_name" data-input="gsName" data-on="gsName" type="text" value="${esc(gs.project_name)}">`, gsSlug(gs.project_name) ? `projects/${esc(gsSlug(gs.project_name))}` : "")}
+          ${p.grade_unit ? "" : gsFld("grade_unit", "Satuan kadar", gsSel("grade_unit", [["%", "%"], ["g/t", "g/t"], ["ppm", "ppm"], ["kg/m3", "kg/m³"], ["g/m3", "g/m³"]]))}
+          ${p.product_name ? "" : gsFld("product_name", "Nama produk", gsInput("product_name", "mis. Ni", "text"))}
+          ${gsFld("currency", "Mata uang", gsInput("currency", "USD / IDR", "text"))}
+          ${gsFld("price", "Harga jual", gsInput("price", "mis. 18000"))}
+          ${gsFld("price_unit", "Satuan harga", gsSel("price_unit", [["t", "t"], ["kg", "kg"], ["g", "g"], ["oz", "oz"], ["lb", "lb"]]))}
+          ${gsFld("cost_basis", "Basis biaya", gsSel("cost_basis", [["m3", "per m³"], ["t", "per ton"]], null))}
+          ${gsFld("mining_cost", `Biaya tambang (${costBasis})`, gsInput("mining_cost", "mis. 1.5"))}
+          ${gsFld("processing_cost", `Biaya proses (${costBasis})`, gsInput("processing_cost", "mis. 2.0"))}
+          ${gsFld("rehabilitation_cost", `Biaya rehabilitasi (${costBasis})`, gsInput("rehabilitation_cost", "0 jika tidak ada"))}
+          ${gsFld("selling_cost", "Biaya jual", gsInput("selling_cost", "0 jika tidak ada"))}
+          ${gsFld("royalty_rate", "Royalti (0–1)", gsInput("royalty_rate", "mis. 0.03"))}
+          ${gsFld("mining_recovery", "Mining recovery (0–1)", gsInput("mining_recovery", "mis. 1"))}
+          ${gsFld("dilution", "Dilusi (0–1)", gsInput("dilution", "mis. 0"))}
+          ${gsFld("plant_recovery", "Plant recovery (0–1)", gsInput("plant_recovery", "mis. 0.9"))}
+          ${gsFld("overall_slope_deg", "Sudut lereng overall (°)", gsInput("overall_slope_deg", "mis. 30"))}
+          ${gsFld("discount_rate", "Diskonto tahunan (0–1)", gsInput("discount_rate", "mis. 0.1"))}
+          ${gsFld("periods", "Umur tambang (periode)", gsInput("periods", "mis. 3", "numeric"))}
+          ${gsFld("ore_capacity", `Atau kapasitas umpan (${capBasis}/th)`, gsInput("ore_capacity", "kosongkan bila isi periode"))}
+          ${needsDensity ? gsFld("density", "Densitas (t/m³)", gsInput("density", "mis. 1.6")) : ""}
+          ${needsUnest ? gsFld("unestimated_action", "Kebijakan blok -999", gsSel("unestimated_action", [["zero_waste", "zero_waste"], ["drop", "drop"]])) : ""}
+        </div>
+        <div class="row" style="margin-top:16px;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+          <button class="btn" type="button" data-act="gsCancel" ${gs.busy ? "disabled" : ""}>${t("Batal")}</button>
+          <button class="btn primary" type="button" data-act="gsCreate" ${gs.busy ? "disabled" : ""}>${gs.busy ? "Menyimpan…" : (gs.profileApplied ? "Simpan sebagai revisi baru" : "Buat proyek")}</button>
+        </div>
+        <p class="xs muted" style="margin:8px 0 0">Menyimpan proyek tidak langsung menjalankan optimasi. Anda dapat meninjau parameter terlebih dahulu.</p>
+      </div>
+    </div>
+  </div>`;
+}
+
 export function render() {
   if (S.demoMode) return `<div class="page">${pageHead(t("Gunakan data Anda sendiri"), t("Jalankan PitOpt secara lokal untuk mengolah model blok Anda."), "")}
     <div class="card demo-own-data"><span class="tagc info">${t("WEB WORKSPACE")}</span><h2>${t("Gunakan model blok Anda sendiri")}</h2>
@@ -258,6 +555,8 @@ export function render() {
     </div>
     <div class="card demo-own-data"><h2>${t("Coba workflow data sampel di sini")}</h2><p>${t("Pilih salah satu project sintetis dari menu project. Di Desain Detail, Anda bisa mengubah parameter bench, sektor, dan ramp, lalu generate ulang desain. Perubahan hanya disimpan sementara di memori demo ini; upload data dan optimasi pit strategis baru perlu dijalankan secara lokal.")}</p><a class="btn" href="#/d-generate">${t("Buka Desain Detail →")}</a></div>
   </div>`;
+
+  if (gs) return renderGeoSuiteReview();
 
   const modeTabs = `<div class="tabs" role="tablist"><button role="tab" aria-selected="${w.mode === "quick"}" data-act="wMode" data-v="quick" class="${w.mode === "quick" ? "on" : ""}">Estimasi Cepat (1 layar)</button><button role="tab" aria-selected="${w.mode === "full"}" data-act="wMode" data-v="full" class="${w.mode === "full" ? "on" : ""}">Pengaturan Lengkap</button></div>`;
   if (w.mode === "quick") {
@@ -287,13 +586,14 @@ export function render() {
   const sizeCols = w.map.dx_col && w.map.dy_col && w.map.dz_col;
   const rbNum = (path, v) => num(path, v);
   const step2b = b && (needs || rb.result) ? `<div class="card" style="margin-top:16px;border-color:${rb.result ? "var(--good)" : "var(--warn-line)"}"><div class="cardhead"><h2>${rb.result ? "Hasil reblock" : "Reblock — model tidak reguler"}</h2><span class="lbl">${rb.result ? "model blok diganti dengan hasil reblock" : "wajib sebelum optimasi"}</span></div>
-    ${rb.result ? reblockResult(rb.result) : `<p class="small muted" style="margin:0 0 12px">Optimasi butuh satu grid reguler. Reblock menggabungkan sub-cell ke blok penambangan: grade dirata-ratakan menurut massa (atau volume bila tanpa densitas), domain/kelas diambil yang volumenya terbesar, dan volume dijaga persis.</p>
+    ${rb.result ? reblockResult(rb.result) : `<p class="small muted" style="margin:0 0 12px">Optimasi butuh satu grid reguler. Reblock menggabungkan sub-cell ke blok penambangan: kadar dirata-ratakan menurut basis per kolom (volume untuk kg/m³, g/m³, vol%; massa untuk %, g/t, ppm), domain/kelas diambil yang volumenya terbesar, dan volume dijaga persis.</p>
     ${rb.err ? `<div class="banner bad small" style="margin-bottom:10px">${esc(rb.err)}</div>` : ""}
     <div class="pgrid">
       ${sizeCols ? fld("Ukuran parent", `<div class="small muted" style="padding:8px 0">dari kolom ${esc(w.map.dx_col)}, ${esc(w.map.dy_col)}, ${esc(w.map.dz_col)}</div>`) : ["dx", "dy", "dz"].map((k) => fld(`Parent block ${k} <span class='muted xs'>m</span>`, rbNum(`rb.parent.${k}`, rb.parent[k]), k === "dx" ? "Ukuran blok induk sebelum dipecah." : "")).join("")}
       ${["dx", "dy", "dz"].map((k) => fld(`Blok penambangan ${k} <span class='muted xs'>m</span>`, rbNum(`rb.target.${k}`, rb.target[k]), k === "dx" ? "Kelipatan ukuran parent agar grid sejajar." : "")).join("")}
     </div>
-    <div class="fld" style="margin-top:14px"><label>Kolom grade yang dirata-ratakan</label><div class="row" style="flex-wrap:wrap;gap:12px">${(i.numeric || []).filter((c) => ![w.map.x_col, w.map.y_col, w.map.z_col, w.map.density_col, w.map.dx_col, w.map.dy_col, w.map.dz_col].includes(c)).map((c) => `<label class="chk"><input type="checkbox" data-on="rbGrade" data-v="${esc(c)}" ${rb.grades.includes(c) ? "checked" : ""}> ${esc(c)}</label>`).join("")}</div></div>
+    <div class="fld" style="margin-top:14px"><label>Kolom grade yang dirata-ratakan</label><div class="row" style="flex-wrap:wrap;gap:12px">${(i.numeric || []).filter((c) => !_rbStructuralSet().has(c)).map((c) => `<label class="chk"><input type="checkbox" data-on="rbGrade" data-v="${esc(c)}" ${rb.grades.includes(c) ? "checked" : ""}> ${esc(c)}</label>`).join("")}</div></div>
+    ${rb.grades.length ? `<div class="fld" style="margin-top:10px"><label>Basis kadar per kolom</label><div class="pgrid">${rb.grades.map((c) => fld(esc(c), `<select data-on="rbBasis" data-col="${esc(c)}"><option value="">bawaan (${w.map.density_col ? "massa" : "volume"})</option>${["mass_percent", "volume_percent", "ppm", "gpt", "kgm3", "gm3"].map((u) => `<option value="${u}" ${rb.grade_bases?.[c] === u ? "selected" : ""}>${u}</option>`).join("")}</select>`)).join("")}</div></div>` : ""}
     ${w.map.class_col ? `<label class="chk" style="margin-top:12px"><input type="checkbox" data-on="wset" data-path="rb.strip" data-bool="1" ${rb.strip ? "checked" : ""}> Gabungkan kelas berakhiran angka (mis. TERTUNJUK1 dan TERTUNJUK2)</label>` : ""}
     <div class="row" style="margin-top:14px"><span class="grow small muted">Domain dan kelas mengikuti pemetaan di atas.</span><button class="btn primary" data-act="rbRun" ${rb.busy ? "disabled" : ""}>${rb.busy ? "Reblock berjalan…" : "Jalankan reblock"}</button></div>`}</div>` : "";
 
@@ -372,6 +672,216 @@ function buildSpec() {
   };
 }
 
+A.gsInput = (el) => {
+  if (!gs) return;
+  gs.answers[el.dataset.gs] = el.value;
+};
+A.gsName = (el) => {
+  if (!gs) return;
+  gs.project_name = el.value;
+};
+A.gsSet = (el) => {
+  if (!gs) return;
+  const k = el.dataset.gs;
+  gs.answers[k] = el.value;
+  if (k === "cost_basis") {
+    if (gs.preview.volumetric && el.value === "m3" && !gs.preview.density_known) gs.answers.density = "";
+    notify();
+  } else if (k === "grade_unit") {
+    notify();
+  } else if (k === "unestimated_action" && gs.profileKey) {
+    refreshGeoSuiteProfile();
+  }
+};
+async function refreshGeoSuiteProfile() {
+  if (!gs || !gs.profileKey) return;
+  const cur = gs;
+  const key = cur.profileKey;
+  const gradeCol = cur.grade_col || "";
+  const unest = cur.answers.unestimated_action || "";
+  const sep = key.indexOf("::");
+  if (sep <= 0) return;
+  const project = key.slice(0, sep);
+  const scenario = key.slice(sep + 2);
+  try {
+    const cmp = await api("/api/geosuite/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        upload_id: cur.upload_id,
+        project,
+        scenario,
+        grade_col: gradeCol || undefined,
+        unestimated_action: unest || undefined,
+      }),
+    });
+    if (
+      gs !== cur
+      || cur.profileKey !== key
+      || (cur.grade_col || "") !== gradeCol
+      || (cur.answers.unestimated_action || "") !== unest
+    ) return;
+    cur.profile = cmp;
+  } catch (e) {
+    if (
+      gs !== cur
+      || cur.profileKey !== key
+      || (cur.grade_col || "") !== gradeCol
+      || (cur.answers.unestimated_action || "") !== unest
+    ) return;
+    cur.error = e.message;
+  }
+  notify();
+}
+A.gsGradeCol = async (el) => {
+  if (!gs) return;
+  const cur = gs;
+  const col = el.value;
+  const wasApplied = cur.profileApplied;
+  cur.grade_col = col;
+  cur.error = null;
+  cur.questions = [];
+  cur.profileKey = "";
+  cur.profile = null;
+  cur.profileApplied = false;
+  cur.approvedProfileKeys = [];
+  if (wasApplied) {
+    cur.answers = initGeoSuiteAnswers(cur.preview);
+    cur.project_name = cur.default_name || cur.project_name;
+  }
+  if (!col) { notify(); return; }
+  notify();
+  try {
+    const next = await api("/api/geosuite/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ upload_id: cur.upload_id, grade_col: col }),
+    });
+    if (gs !== cur || cur.grade_col !== col) return;
+    cur.preview = next;
+    if (wasApplied) cur.answers = initGeoSuiteAnswers(next);
+  } catch (e) {
+    if (gs !== cur || cur.grade_col !== col) return;
+    cur.error = e.message;
+  }
+  notify();
+};
+A.gsProfilePick = async (el) => {
+  if (!gs) return;
+  const cur = gs;
+  const key = el.value || "";
+  const wasApplied = cur.profileApplied;
+  cur.profileKey = key;
+  cur.profile = null;
+  cur.profileApplied = false;
+  cur.approvedProfileKeys = [];
+  cur.error = null;
+  if (wasApplied) {
+    cur.answers = initGeoSuiteAnswers(cur.preview);
+    cur.project_name = cur.default_name || cur.project_name;
+  }
+  if (!key) { notify(); return; }
+  notify();
+  await refreshGeoSuiteProfile();
+};
+A.gsApplyProfile = () => {
+  if (!gs || !gs.profile || gs.profile.same_project || gs.busy) return;
+  const approved = [];
+  for (const info of Object.values(gs.profile.suggestions || {})) {
+    if (info && info.answer_key && info.value !== undefined && info.value !== null) {
+      gs.answers[info.answer_key] = String(info.value);
+      approved.push(info.answer_key);
+    }
+  }
+  if (gs.profile.suggested_name) gs.project_name = gs.profile.suggested_name;
+  gs.profileApplied = true;
+  gs.approvedProfileKeys = [...new Set(approved)].sort();
+  notify();
+};
+A.gsOpenExisting = async () => {
+  if (!gs || !gs.profile?.same_project || gs.busy) return;
+  const { project, scenario } = gs.profile;
+  try {
+    const raw = JSON.parse(localStorage.getItem("pitopt-last-opened") || "{}");
+    const map = raw && typeof raw === "object" ? raw : {};
+    map[project] = new Date().toISOString();
+    localStorage.setItem("pitopt-last-opened", JSON.stringify(map));
+  } catch { /* storage unavailable */ }
+  await cancelGeoSuite(false);
+  await select(project, scenario);
+  location.hash = "#/ringkasan";
+  notify();
+};
+async function cancelGeoSuite(goWorkspace = true) {
+  const prev = gs;
+  gs = null;
+  if (prev?.upload_id) {
+    try {
+      await api("/api/geosuite/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upload_id: prev.upload_id }),
+      });
+    } catch { /* ignore */ }
+  }
+  if (goWorkspace) location.hash = "#/workspace";
+  notify();
+}
+A.gsCancel = async () => { if (!gs?.busy) await cancelGeoSuite(true); };
+A.gsReplace = async () => { if (!gs?.busy) await cancelGeoSuite(false); };
+A.gsCreate = async () => {
+  if (!gs || gs.busy) return;
+  const cur = gs;
+  cur.busy = true; cur.error = null; cur.questions = []; notify();
+  try {
+    const answers = { ...cur.answers };
+    const costBasis = answers.cost_basis || (cur.preview.volumetric ? "m3" : "t");
+    if (!cur.preview.density_known && cur.preview.volumetric && costBasis === "m3") {
+      delete answers.density;
+    }
+    const payload = {
+      upload_id: cur.upload_id,
+      source_sha256: cur.preview.source_sha256,
+      project_name: cur.project_name,
+      grade_col: cur.grade_col || undefined,
+      answers,
+    };
+    if (cur.profileApplied && cur.profile?.project && cur.profile?.scenario) {
+      const suggByKey = {};
+      for (const info of Object.values(cur.profile.suggestions || {})) {
+        if (info && info.answer_key && info.value !== undefined && info.value !== null) {
+          suggByKey[info.answer_key] = String(info.value);
+        }
+      }
+      const unchangedApproved = cur.approvedProfileKeys.filter(
+        (k) => Object.prototype.hasOwnProperty.call(suggByKey, k) && String(answers[k] ?? "") === suggByKey[k]
+      );
+      payload.profile_id = { project: cur.profile.project, scenario: cur.profile.scenario };
+      payload.approved_profile_keys = unchangedApproved;
+    }
+    const resp = await fetch("/api/geosuite/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-PitOpt": "1" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({ error: "respon tidak valid" }));
+    if (gs !== cur) return;
+    if (!resp.ok) {
+      cur.busy = false;
+      cur.error = data.error || "Gagal membuat proyek";
+      cur.questions = Array.isArray(data.questions) ? data.questions : [];
+      notify();
+      return;
+    }
+    gs = null;
+    await loadProjects2();
+    await select(data.project, data.scenario);
+    toast(t("Proyek GeoSuite dibuat. Periksa parameter lalu jalankan optimasi."));
+    location.hash = "#/parameter";
+  } catch (e) {
+    if (gs === cur) { cur.busy = false; cur.error = e.message; notify(); }
+  }
+};
 A.wMode = (el) => { w.mode = el.dataset.v; notify(); };
 A.qSamplePick = (el) => { w.sampleSource = el.value; };
 A.qImportOrebit = async (el) => {
@@ -466,6 +976,7 @@ A.wset = async (el) => {
   if (path === "title" && !w.slug) w.slug = "";
   const touch = { slope_angle: "slope_angle", capacity: "capacity", periods: "periods", discount_rate: "discount_rate", bench_height: "bench_height", bench_face_angle: "bench_face_angle", "eco.mining_recovery": "mining_recovery", "eco.dilution": "dilution", density: "density", "eco.mining_cost_per_tonne": "mining_cost_per_tonne", "eco.processing_cost_per_tonne": "processing_cost_per_tonne" }[path];
   if (touch) w.touched.add(touch);
+  if (path.startsWith("map.") || path === "volume_col") _pruneRbGrades();
   if (path === "map.domain_col") { w.ore_domains = []; await loadUniques("domain_col"); }
   if (path === "map.class_col") { w.include_classes = []; await loadUniques("class_col"); }
   if (w.mode === "quick" && (path === "slope_angle" || path.startsWith("size."))) await refreshRam();
@@ -482,23 +993,37 @@ A.wCreate = async () => {
     w = fresh(); toast("Proyek dibuat. Periksa parameter lalu jalankan optimasi."); location.hash = "#/parameter";
   } catch (e) { w.busy = false; w.error = e.message; notify(); }
 };
-A.newProject = () => { document.getElementById("modal")?.remove(); w = fresh(); location.hash = "#/unggah"; notify(); };
+A.newProject = async () => { document.getElementById("modal")?.remove(); w = fresh(); await cancelGeoSuite(false); location.hash = "#/unggah"; notify(); };
 
 function reblockResult(r) {
   const diff = r.volume_difference;
   const p = r.parent_size;
   return `<div class="kv" style="margin-bottom:12px"><span>Blok hasil</span><span>${fmtInt(r.blocks)}</span><span>Parent terdeteksi</span><span>${fmt(p.x, 1)} × ${fmt(p.y, 1)} × ${fmt(p.z, 1)} m</span>
     <span>Volume sumber</span><span>${fmtInt(r.source_volume)} m³</span><span>Volume hasil</span><span>${fmtInt(r.output_volume)} m³</span>
-    <span>Selisih volume</span><span class="${Math.abs(diff) < 1e-3 ? "good" : "bad"}">${fmt(diff, 3)} m³</span><span>Bobot grade</span><span>${r.grade_weighting === "mass" ? "massa" : "volume"}</span>
+    <span>Selisih volume</span><span class="${Math.abs(diff) < 1e-3 ? "good" : "bad"}">${fmt(diff, 3)} m³</span><span>Bobot grade</span><span>${r.grade_weighting === "mass" ? "massa" : r.grade_weighting === "mixed" ? "campuran" : "volume"}</span>
+    ${r.grade_weighting_by_column && Object.keys(r.grade_weighting_by_column).length ? `<span>Bobot per kolom</span><span class="num small">${Object.entries(r.grade_weighting_by_column).map(([col, wt]) => `<span>${esc(col)}</span>: <span>${wt === "mass" ? "massa" : "volume"}</span>`).join(", ")}</span>` : ""}
     <span>Blok terisi &lt; 50% (tepi)</span><span>${fmt(r.partial_fill_below_half * 100, 1)}%</span></div>
     ${r.by_category.length ? `<div style="overflow:auto;max-height:180px"><table class="t"><thead><tr>${Object.keys(r.by_category[0]).map((c) => `<th class="l">${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.by_category.map((row) => `<tr>${Object.values(row).map((v, n) => `<td class="${n < Object.keys(row).length - 1 ? "l" : ""}">${typeof v === "number" ? fmtInt(v) : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="xs muted">Bandingkan volume per kategori dengan tabel sumberdaya resmi sebelum melanjutkan.</p>` : ""}`;
 }
-A.rbGrade = (el) => { const l = w.rb.grades, v = el.dataset.v; el.checked ? l.includes(v) || l.push(v) : l.splice(l.indexOf(v), 1); notify(); };
+A.rbGrade = (el) => {
+  const l = w.rb.grades, v = el.dataset.v;
+  if (el.checked) { if (!l.includes(v)) l.push(v); }
+  else { l.splice(l.indexOf(v), 1); delete w.rb.grade_bases[v]; }
+  notify();
+};
+A.rbBasis = (el) => {
+  const col = el.dataset.col, val = el.value;
+  if (val) w.rb.grade_bases[col] = val;
+  else delete w.rb.grade_bases[col];
+  notify();
+};
 A.rbRun = async () => {
+  _pruneRbGrades();
   const rb = w.rb, m = w.map, sizeCols = m.dx_col && m.dy_col && m.dz_col;
   rb.busy = true; rb.err = null; notify();
   const body = { project: slug(), file: w.block.file, x: m.x_col, y: m.y_col, z: m.z_col, density: m.density_col || null,
-    grades: rb.grades, categories: [m.domain_col, m.class_col].filter(Boolean), strip_digits: rb.strip && m.class_col ? [m.class_col] : [],
+    grades: rb.grades, grade_bases: rb.grade_bases || {}, unestimated_action: w.unestimated_action || "reject",
+    categories: [m.domain_col, m.class_col].filter(Boolean), strip_digits: rb.strip && m.class_col ? [m.class_col] : [],
     target: [rb.target.dx, rb.target.dy, rb.target.dz].map(Number) };
   if (sizeCols) Object.assign(body, { size_x: m.dx_col, size_y: m.dy_col, size_z: m.dz_col });
   else body.parent = [rb.parent.dx, rb.parent.dy, rb.parent.dz].map(Number);

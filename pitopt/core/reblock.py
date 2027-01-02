@@ -38,6 +38,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..config import GRADE_DIVISOR, VOLUME_BASES, VOLUMETRIC_MASS_BASES
+
+_VOLUME_WEIGHT_BASES = VOLUME_BASES | VOLUMETRIC_MASS_BASES
+
 
 @dataclass
 class ReblockSpec:
@@ -50,6 +54,7 @@ class ReblockSpec:
     size_z: str | None = None
     parent: tuple[float, float, float] | None = None   # fixed size when there are no size columns
     grades: list[str] = field(default_factory=list)
+    grade_bases: dict[str, str] = field(default_factory=dict)
     categories: list[str] = field(default_factory=list)
     density: str | None = None
     target: tuple[float, float, float] = (10.0, 10.0, 5.0)
@@ -77,6 +82,40 @@ def _sizes(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[np.ndarray, np.ndarr
     return tuple(np.full(n, s) for s in spec.parent)
 
 
+def _grade_weight_kinds(spec: ReblockSpec) -> dict[str, str]:
+    """Validate `spec.grade_bases` and resolve 'volume' vs 'mass' weighting per grade column."""
+    if not isinstance(spec.grade_bases, dict):
+        raise ValueError("grade_bases must be a mapping of column name to grade basis")
+    structural = {
+        c for c in (spec.x, spec.y, spec.z, spec.size_x, spec.size_y, spec.size_z, spec.density) if c
+    }
+    overlap = [g for g in spec.grades if g in structural]
+    if overlap:
+        raise ValueError(
+            f"Grade column(s) {overlap} overlap structural/density columns and cannot be reblocked as grades"
+        )
+    grade_set = set(spec.grades)
+    for col, basis in spec.grade_bases.items():
+        if col not in grade_set:
+            raise ValueError(f"Unknown grade column in grade_bases: {col!r} (selected grades: {spec.grades})")
+        if basis not in GRADE_DIVISOR:
+            raise ValueError(
+                f"Unsupported grade_basis {basis!r} for {col!r}; expected one of {list(GRADE_DIVISOR)}"
+            )
+    resolved: dict[str, str] = {}
+    for g in spec.grades:
+        basis = spec.grade_bases.get(g)
+        if basis is None:
+            resolved[g] = "mass" if spec.density else "volume"
+        elif basis in _VOLUME_WEIGHT_BASES:
+            resolved[g] = "volume"
+        else:
+            if not spec.density:
+                raise ValueError(f"Grade column {g!r} with basis {basis!r} requires a density column")
+            resolved[g] = "mass"
+    return resolved
+
+
 def _filter_sentinel_chunk(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[pd.DataFrame, int]:
     """Validate finite numeric values and apply `spec.unestimated_action` to `<= -999` grade sentinels."""
     if spec.unestimated_action not in ("reject", "drop", "zero_waste"):
@@ -93,6 +132,10 @@ def _filter_sentinel_chunk(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[pd.D
         vals = chunk[col].to_numpy(float)
         if not np.isfinite(vals).all():
             raise ValueError(f"{col}: non-finite values encountered during reblock; missing grades are not zero.")
+    if spec.density:
+        rho_vals = chunk[spec.density].to_numpy(float)
+        if (rho_vals <= 0.0).any():
+            raise ValueError(f"{spec.density}: density values must be positive (> 0) during reblock.")
 
     if not spec.grades:
         return chunk, 0
@@ -118,8 +161,8 @@ def _filter_sentinel_chunk(chunk: pd.DataFrame, spec: ReblockSpec) -> tuple[pd.D
         return chunk.loc[~sentinel_mask].copy(), n_sent
 
     out = chunk.copy()
-    for g in spec.grades:
-        out.loc[out[g] <= -999.0, g] = 0.0
+    # Zero ALL products on any sentinel sub-cell (matches direct blockmodel.py import).
+    out.loc[sentinel_mask, spec.grades] = 0.0
     return out, n_sent
 
 
@@ -155,10 +198,17 @@ def _origin(spec: ReblockSpec) -> tuple[dict, dict]:
 def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
     """Returns (regular blocks, summary). Output columns keep the source
     names for coordinates, grades and categories, plus `volume` and `FILL`."""
+    weight_kinds = _grade_weight_kinds(spec)
     origin, parent_size = _origin(spec)
     tx, ty, tz = spec.target
     parts, source_volume, tables = [], 0.0, []
-    weight_name = "mass" if spec.density else "volume"
+    kind_set = set(weight_kinds.values())
+    if len(kind_set) == 1:
+        weight_name = next(iter(kind_set))
+    elif kind_set:
+        weight_name = "mixed"
+    else:
+        weight_name = "mass" if spec.density else "volume"
     unestimated_count = 0
 
     for raw_chunk in _chunks(spec.source):
@@ -169,19 +219,19 @@ def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
         sx, sy, sz = _sizes(chunk, spec)
         volume = sx * sy * sz
         source_volume += float(volume.sum())
-        weight = volume * chunk[spec.density].to_numpy(float) if spec.density else volume
+        mass = volume * chunk[spec.density].to_numpy(float) if spec.density else None
 
         cell = pd.DataFrame({
             "gi": np.floor((chunk[spec.x].to_numpy(float) - origin["x"]) / tx).astype(int),
             "gj": np.floor((chunk[spec.y].to_numpy(float) - origin["y"]) / ty).astype(int),
             "gk": np.floor((chunk[spec.z].to_numpy(float) - origin["z"]) / tz).astype(int),
             "volume": volume,
-            "_w": weight,
         })
+        if mass is not None:
+            cell["_mass"] = mass
         for g in spec.grades:
-            cell[f"_g_{g}"] = weight * chunk[g].to_numpy(float)
-        if spec.density:
-            cell["_mass"] = weight
+            w_col = mass if weight_kinds[g] == "mass" else volume
+            cell[f"_g_{g}"] = w_col * chunk[g].to_numpy(float)
         for c in spec.categories:
             values = chunk[c].astype(str)
             if c in spec.normalise:
@@ -215,7 +265,8 @@ def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
         spec.z: origin["z"] + (blocks["gk"] + 0.5) * tz,
     })
     for g in spec.grades:
-        out[g] = np.where(blocks["_w"] > 0, blocks[f"_g_{g}"] / blocks["_w"], 0.0)
+        denom = blocks["_mass"] if weight_kinds[g] == "mass" else blocks["volume"]
+        out[g] = np.where(denom > 0, blocks[f"_g_{g}"] / denom, 0.0)
     if spec.density:
         out[spec.density] = np.where(blocks["volume"] > 0, blocks["_mass"] / blocks["volume"], 0.0)
     for c in spec.categories:
@@ -231,6 +282,8 @@ def reblock(spec: ReblockSpec) -> tuple[pd.DataFrame, dict]:
         "origin": origin,
         "parent_size": parent_size,
         "grade_weighting": weight_name,
+        "grade_weighting_by_column": weight_kinds,
+        "grade_bases": dict(spec.grade_bases),
         "source_volume_by_category": by_category,
     }
     if spec.unestimated_action == "drop":

@@ -303,3 +303,6 @@ header>*{flex:none}header>.grow{flex:1 1 0}.tabs.lang{flex:none}
   .kpi .v{font-size:22px}
   .prov-row .prov-key{flex-basis:100%}
 }
+.gs-form input,.gs-form select{width:100%;max-width:100%;min-width:0}
+.kv span{overflow-wrap:anywhere;min-width:0}
+.kv select{max-width:100%;min-width:0}

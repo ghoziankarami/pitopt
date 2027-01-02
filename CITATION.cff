@@ -6,8 +6,8 @@ authors:
   - given-names: Ghozian Islam
     family-names: Karami
     affiliation: Orebit
-version: 1.0.0
-date-released: 2026-10-01
+version: 1.2.1
+date-released: 2027-01-02
 license: AGPL-3.0-only
 repository-code: "https://github.com/ghoziankarami/pitopt"
 url: "https://pitopt.orebit.id"

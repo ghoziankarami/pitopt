@@ -287,6 +287,12 @@ def reblock_file(folder: Path, spec: dict) -> dict:
     if len(target) != 3 or not all(v > 0 for v in target):
         raise ValueError("ukuran blok target (dx, dy, dz) harus > 0")
     grades = [g for g in (spec.get("grades") or []) if g in header]
+    raw_bases = spec.get("grade_bases")
+    if raw_bases is None:
+        raw_bases = {}
+    if not isinstance(raw_bases, dict):
+        raise ValueError("grade_bases harus berupa objek kolom -> basis kadar")
+    grade_bases = {str(k): str(v) for k, v in raw_bases.items() if v}
     categories = [c for c in (spec.get("categories") or []) if c in header]
     density = column("density", required=False)
     x, y, z = column("x"), column("y"), column("z")
@@ -295,7 +301,7 @@ def reblock_file(folder: Path, spec: dict) -> dict:
         source=str(source), x=x, y=y, z=z,
         size_x=size_cols[0], size_y=size_cols[1], size_z=size_cols[2],
         parent=tuple(float(v) for v in parent) if parent and not all(size_cols) else None,
-        grades=grades, categories=categories, density=density, target=target, normalise=normalise,
+        grades=grades, grade_bases=grade_bases, categories=categories, density=density, target=target, normalise=normalise,
         unestimated_action=str(spec.get("unestimated_action") or "reject"),
     )
     blocks, summary = reblock(rspec)
@@ -312,6 +318,8 @@ def reblock_file(folder: Path, spec: dict) -> dict:
         "parent_size": summary["parent_size"],
         "origin": summary["origin"],
         "grade_weighting": summary["grade_weighting"],
+        "grade_weighting_by_column": summary.get("grade_weighting_by_column", {}),
+        "grade_bases": summary.get("grade_bases", {}),
         "partial_fill_below_half": float((blocks["FILL"] < 0.5).mean()),
         "by_category": (table.reset_index().rename(columns={"volume": "volume_m3"}).to_dict("records") if table is not None else []),
         "columns": {"x": x, "y": y, "z": z, "density": density, "grades": grades, "categories": categories, "volume": "volume"},
@@ -446,3 +454,514 @@ def write_project(projects_dir: Path, slug: str, cfg: dict) -> Path:
         raise ValueError(f"Proyek '{slug}' sudah ada — pakai nama lain.")
     target.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
     return target
+
+
+# ── WP-44 (GS-03): local project profile comparison & allowlisted suggestions ──
+_BASIS_TO_UNIT = {
+    "mass_percent": "%",
+    "volume_percent": "vol%",
+    "ppm": "ppm",
+    "gpt": "g/t",
+    "kgm3": "kg/m3",
+    "gm3": "g/m3",
+}
+
+
+def _norm_unit(value: str | None) -> str:
+    return str(value or "").replace("³", "3").strip().lower()
+
+
+def _prov_source(cfg, key: str, fallback: str = "asumsi") -> tuple[str, str]:
+    entry = (cfg.provenance or {}).get(key) or {}
+    src = str(entry.get("source") or fallback)
+    ref = str(entry.get("ref") or "")
+    return src, ref
+
+
+def _profile_compat(cfg, preview: dict) -> dict:
+    econ = cfg.economics
+    product = econ.products[0] if econ.products else None
+    gs_prov = (cfg.provenance or {}).get("geosuite.source") or {}
+
+    old_product = str(product.name).strip() if product else ""
+    new_product = str(preview.get("product_name") or "").strip()
+    old_basis = (product.grade_basis or econ.grade_basis) if product else econ.grade_basis
+    old_unit = _BASIS_TO_UNIT.get(old_basis, old_basis)
+    new_unit = str(preview.get("grade_unit") or "").replace("³", "3").strip()
+
+    old_domain = str(gs_prov.get("domain") or "").strip() or None
+    new_domain = str(preview.get("domain") or "").strip() or None
+    old_crs = str(cfg.block_model.crs or "").strip() or None
+    new_crs = str(preview.get("crs") or "").strip() or None
+    old_rev = str(gs_prov.get("revision") or "").strip() or None
+    new_rev = str(preview.get("revision") or "").strip() or None
+    old_src_rev = str(gs_prov.get("source_revision") or "").strip() or None
+    new_src_rev = str(preview.get("source_revision") or "").strip() or None
+    old_grade_col = str(gs_prov.get("grade_col") or (product.grade_col if product else "")).strip() or None
+    new_grade_col = str(preview.get("grade_col") or "").strip() or None
+    old_sha = str(gs_prov.get("sha256") or "").strip() or None
+    new_sha = str(preview.get("source_sha256") or "").strip() or None
+
+    same_product = bool(old_product and new_product and old_product.lower() == new_product.lower())
+    same_unit = bool(old_unit and new_unit and _norm_unit(old_unit) == _norm_unit(new_unit))
+    domain_changed = (old_domain or "").lower() != (new_domain or "").lower()
+    crs_changed = (old_crs or "").lower() != (new_crs or "").lower()
+    new_volumetric = bool(preview.get("volumetric"))
+    new_density_known = bool(preview.get("density_known"))
+    has_vol_cost = any(
+        getattr(econ, f"{k}_cost_per_volume", 0) > 0 for k in ("mining", "processing", "rehabilitation")
+    )
+    has_ton_cost = any(
+        getattr(econ, f"{k}_cost_per_tonne", 0) > 0 for k in ("mining", "processing", "rehabilitation")
+    )
+    mixed_cost_basis = has_vol_cost and has_ton_cost
+    if has_vol_cost and not has_ton_cost:
+        old_cost_basis = "m3"
+    elif has_ton_cost and not has_vol_cost:
+        old_cost_basis = "t"
+    else:
+        old_cost_basis = "m3" if (not cfg.block_model.density_known or cfg.schedule.basis == "volume") else "t"
+    new_unit_known = bool(new_unit)
+    new_sched_basis = "volume" if new_volumetric else "tonnes"
+    schedule_basis_match = new_unit_known and (cfg.schedule.basis == new_sched_basis)
+
+    return {
+        "product": product,
+        "multi_product": len(econ.products) > 1,
+        "old_product": old_product,
+        "new_product": new_product,
+        "old_unit": old_unit,
+        "new_unit": new_unit,
+        "old_domain": old_domain,
+        "new_domain": new_domain,
+        "old_crs": old_crs,
+        "new_crs": new_crs,
+        "old_rev": old_rev,
+        "new_rev": new_rev,
+        "old_src_rev": old_src_rev,
+        "new_src_rev": new_src_rev,
+        "old_grade_col": old_grade_col,
+        "new_grade_col": new_grade_col,
+        "old_sha": old_sha,
+        "new_sha": new_sha,
+        "same_product": same_product,
+        "same_unit": same_unit,
+        "domain_changed": domain_changed,
+        "crs_changed": crs_changed,
+        "old_cost_basis": old_cost_basis,
+        "mixed_cost_basis": mixed_cost_basis,
+        "new_volumetric": new_volumetric,
+        "new_density_known": new_density_known,
+        "new_unit_known": new_unit_known,
+        "schedule_basis_match": schedule_basis_match,
+    }
+
+
+def _build_profile_diff(cfg, preview: dict) -> tuple[dict, dict]:
+    econ = cfg.economics
+    c = _profile_compat(cfg, preview)
+    product = c["product"]
+    suggestions: dict[str, dict] = {}
+    cleared: dict[str, str] = {}
+
+    def _put(dotted: str, answer_key: str, value, unit: str, prov_key: str | None = None) -> None:
+        if value is None or value == "":
+            return
+        src, ref = _prov_source(cfg, prov_key or dotted)
+        suggestions[dotted] = {
+            "answer_key": answer_key,
+            "value": value,
+            "unit": unit,
+            "source": src,
+            "ref": ref,
+            "review": True,
+        }
+
+    # Currency and horizon settings are generally reusable across local projects.
+    _put("economics.currency", "currency", econ.currency, "", "economics.currency")
+    _put("schedule.discount_rate", "discount_rate", cfg.schedule.discount_rate, "0-1", "schedule.discount_rate")
+    if cfg.schedule.periods:
+        _put("schedule.periods", "periods", int(cfg.schedule.periods), "periode", "schedule.periods")
+    if cfg.schedule.ore_capacity:
+        if c["schedule_basis_match"]:
+            cap_unit = "m3/th" if c["new_volumetric"] else "t/th"
+            _put("schedule.ore_capacity", "ore_capacity", cfg.schedule.ore_capacity, cap_unit, "schedule.ore_capacity")
+        elif not c["new_unit_known"]:
+            cleared["schedule.ore_capacity"] = "satuan kadar belum diketahui"
+        else:
+            cleared["schedule.ore_capacity"] = "basis jadwal berbeda"
+
+    cost_basis = c["old_cost_basis"]
+    cost_suffix = "volume" if cost_basis == "m3" else "tonne"
+    curr = econ.currency or ""
+    cost_unit = f"{curr}/{cost_basis}".strip("/")
+
+    if c["multi_product"]:
+        reason = "produk ganda tidak didukung untuk salinan profil"
+        for k in (
+            "economics.cost_basis",
+            "economics.mining_cost",
+            "economics.processing_cost",
+            "economics.rehabilitation_cost",
+            "economics.selling_cost",
+            "economics.royalty_rate",
+            "economics.mining_recovery",
+            "economics.dilution",
+            "economics.price",
+            "economics.price_unit",
+            "economics.plant_recovery",
+            "slope.overall_angle_deg",
+        ):
+            cleared[k] = reason
+        return suggestions, cleared
+
+    if not (c["same_product"] and c["same_unit"]):
+        reason = "komoditas atau satuan kadar berbeda"
+        for k in (
+            "economics.cost_basis",
+            "economics.mining_cost",
+            "economics.processing_cost",
+            "economics.rehabilitation_cost",
+            "economics.selling_cost",
+            "economics.royalty_rate",
+            "economics.mining_recovery",
+            "economics.dilution",
+            "economics.price",
+            "economics.price_unit",
+            "economics.plant_recovery",
+            "slope.overall_angle_deg",
+        ):
+            cleared[k] = reason
+        return suggestions, cleared
+
+    if c["mixed_cost_basis"]:
+        for k in ("economics.cost_basis", "economics.mining_cost", "economics.processing_cost", "economics.rehabilitation_cost"):
+            cleared[k] = "basis biaya campuran (m3 dan t)"
+    elif c["new_volumetric"] and not c["new_density_known"] and cost_basis == "t":
+        for k in ("economics.cost_basis", "economics.mining_cost", "economics.processing_cost", "economics.rehabilitation_cost"):
+            cleared[k] = "basis biaya t tidak cocok tanpa densitas"
+    else:
+        _put("economics.cost_basis", "cost_basis", cost_basis, "", f"economics.mining_cost_per_{cost_suffix}")
+        _put("economics.mining_cost", "mining_cost", getattr(econ, f"mining_cost_per_{cost_suffix}"), cost_unit, f"economics.mining_cost_per_{cost_suffix}")
+        if c["domain_changed"]:
+            cleared["economics.processing_cost"] = "domain berubah"
+        else:
+            _put("economics.processing_cost", "processing_cost", getattr(econ, f"processing_cost_per_{cost_suffix}"), cost_unit, f"economics.processing_cost_per_{cost_suffix}")
+        _put("economics.rehabilitation_cost", "rehabilitation_cost", getattr(econ, f"rehabilitation_cost_per_{cost_suffix}"), cost_unit, f"economics.rehabilitation_cost_per_{cost_suffix}")
+
+    _put("economics.royalty_rate", "royalty_rate", econ.royalty_rate, "0-1", "economics.royalty_rate")
+    _put("economics.mining_recovery", "mining_recovery", econ.mining_recovery, "0-1", "economics.mining_recovery")
+    _put("economics.dilution", "dilution", econ.dilution, "0-1", "economics.dilution")
+
+    if product is not None:
+        pbase = f"economics.products.{product.name}"
+        _put("economics.price", "price", product.price, f"{curr}/{product.price_unit}".strip("/"), f"{pbase}.price")
+        _put("economics.price_unit", "price_unit", product.price_unit, "", f"{pbase}.price_unit")
+        _put("economics.selling_cost", "selling_cost", product.selling_cost_per_tonne, f"{curr}/{product.price_unit}".strip("/"), f"{pbase}.selling_cost_per_tonne")
+        if c["domain_changed"]:
+            cleared["economics.plant_recovery"] = "domain berubah"
+        else:
+            _put("economics.plant_recovery", "plant_recovery", product.plant_recovery, "0-1", f"{pbase}.plant_recovery")
+
+    if c["crs_changed"]:
+        cleared["slope.overall_angle_deg"] = "CRS berubah"
+    elif c["domain_changed"]:
+        cleared["slope.overall_angle_deg"] = "domain berubah"
+    else:
+        _put("slope.overall_angle_deg", "overall_slope_deg", cfg.slope.overall_angle_deg, "°", "slope.overall_angle_deg")
+
+    return suggestions, cleared
+
+
+def profile_suggestions(cfg, preview: dict) -> dict:
+    """Return strictly allowlisted parameter proposals from a chosen local project configuration.
+
+    Never carries identity, secrets, approvals, source data paths, surface paths, results, or density.
+    """
+    suggestions, _cleared = _build_profile_diff(cfg, preview)
+    return suggestions
+
+
+def compare_project_profile(
+    cfg,
+    preview: dict,
+    *,
+    project_id: str,
+    scenario_id: str,
+    scenario_label: str = "",
+    project_title: str = "",
+) -> dict:
+    """Compare a local scenario against a previewed GeoSuite audit CSV without modifying any project."""
+    c = _profile_compat(cfg, preview)
+    suggestions, cleared = _build_profile_diff(cfg, preview)
+
+    changes: list[dict] = []
+    for field, old, new in (
+        ("revision", c["old_rev"], c["new_rev"]),
+        ("source_revision", c["old_src_rev"], c["new_src_rev"]),
+        ("domain", c["old_domain"], c["new_domain"]),
+        ("crs", c["old_crs"], c["new_crs"]),
+        ("grade_col", c["old_grade_col"], c["new_grade_col"]),
+        ("grade_unit", c["old_unit"], c["new_unit"]),
+        ("product_name", c["old_product"], c["new_product"]),
+        ("sha256", c["old_sha"][:12] if c["old_sha"] else None, c["new_sha"][:12] if c["new_sha"] else None),
+    ):
+        if old != new:
+            changes.append({"field": field, "old": old, "new": new})
+
+    old_unest = cfg.block_model.unestimated_action
+    new_unest = preview.get("unestimated_action")
+    unest_ok = (int(preview.get("unestimated_blocks") or 0) == 0 and new_unest is None) or (
+        new_unest is not None and old_unest == new_unest
+    )
+    if not unest_ok and new_unest is not None:
+        changes.append({"field": "unestimated_action", "old": old_unest, "new": new_unest})
+    same_project = bool(
+        c["old_sha"]
+        and c["new_sha"]
+        and c["old_sha"] == c["new_sha"]
+        and c["old_grade_col"]
+        and c["new_grade_col"]
+        and c["old_grade_col"] == c["new_grade_col"]
+        and c["same_product"]
+        and c["same_unit"]
+        and unest_ok
+    )
+    title = str(project_title or getattr(cfg, "name", "") or project_id).strip()
+    if c["new_rev"] and c["new_rev"] != c["old_rev"]:
+        suggested_name = f"{title} r{c['new_rev']}"
+    else:
+        suggested_name = f"{title} (revisi)"
+    return {
+        "project": project_id,
+        "scenario": scenario_id,
+        "label": scenario_label or scenario_id,
+        "title": title,
+        "same_project": same_project,
+        "mode": "open_existing" if same_project else "new_revision",
+        "suggested_name": suggested_name,
+        "changes": changes,
+        "suggestions": suggestions,
+        "cleared": cleared,
+    }
+
+
+# ── WP-45 (GS-04): Desktop Protocol v1 local handoff (~/PitOpt/.handoff/v1/) ──
+HANDOFF_VERSION = 1
+HANDOFF_TTL_SECONDS = 1800
+HANDOFF_DIR_REL = Path(".handoff") / "v1"
+
+
+def handoff_dir(root: Path) -> Path:
+    """Return private user handoff directory, rejecting symlinks."""
+    import os
+
+    handoff_parent = root / ".handoff"
+    target = root / HANDOFF_DIR_REL
+    if handoff_parent.is_symlink() or target.is_symlink():
+        raise PermissionError("folder handoff tidak boleh berupa symlink")
+    handoff_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.mkdir(mode=0o700, parents=False, exist_ok=True)
+    if os.name == "posix":
+        for d in (handoff_parent, target):
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
+    return target
+
+
+def write_handoff_capability(root: Path, version: str) -> Path:
+    """Atomically write capability marker advertising desktop handoff protocol v1."""
+    import json
+    import os
+    import secrets
+    import time
+
+    hdir = handoff_dir(root)
+    target = hdir / "capability.json"
+    tmp = hdir / f".capability.{secrets.token_hex(6)}.tmp"
+    payload = {"protocol": HANDOFF_VERSION, "version": str(version), "pid": os.getpid(), "updated_at": time.time()}
+    try:
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
+
+
+def purge_expired_handoffs(root: Path, *, now: float | None = None, ttl_s: float = HANDOFF_TTL_SECONDS) -> list[str]:
+    """Remove expired managed handoff metadata, orphaned transfer CSVs, and stale .claiming markers."""
+    import json
+    import time
+
+    hdir = handoff_dir(root)
+    ts = time.time() if now is None else float(now)
+    removed: list[str] = []
+    live_csvs: set[str] = set()
+    for meta_path in sorted(hdir.glob("*.json")):
+        if meta_path.name == "capability.json" or meta_path.is_symlink():
+            continue
+        tok = meta_path.stem
+        if not re.fullmatch(r"[0-9a-f]{32}", tok):
+            continue
+        expired = False
+        csv_name = f"{tok}.csv"
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            created = float(data.get("created_at", 0.0))
+            if not math.isfinite(created) or (ts - created) > ttl_s:
+                expired = True
+            cand = data.get("file")
+            if isinstance(cand, str) and re.fullmatch(r"[0-9a-f]{32}\.csv", cand):
+                csv_name = cand
+        except Exception:
+            try:
+                expired = (ts - meta_path.stat().st_mtime) > ttl_s
+            except OSError:
+                expired = True
+        if expired:
+            meta_path.unlink(missing_ok=True)
+            csv_path = hdir / csv_name
+            if not csv_path.is_symlink():
+                csv_path.unlink(missing_ok=True)
+            removed.append(tok)
+        else:
+            live_csvs.add(csv_name)
+
+    # Also clean up expired orphaned managed CSVs and stale .claiming files.
+    for p in sorted(hdir.iterdir()):
+        if p.is_symlink() or p.name == "capability.json":
+            continue
+        if p.suffix == ".csv" and re.fullmatch(r"[0-9a-f]{32}", p.stem):
+            if p.name in live_csvs:
+                continue
+        elif p.suffix == ".claiming" and re.fullmatch(r"[0-9a-f]{32}", p.stem):
+            pass
+        else:
+            continue
+        try:
+            if (ts - p.stat().st_mtime) > ttl_s:
+                p.unlink(missing_ok=True)
+                removed.append(p.name)
+        except OSError:
+            pass
+    return removed
+
+
+def stage_geosuite_handoff(
+    root: Path,
+    source_path: Path,
+    *,
+    max_bytes: int,
+    now: float | None = None,
+) -> dict:
+    """Validate and stage one GeoSuite audit CSV into ~/PitOpt/.handoff/v1/ without altering external files."""
+    import json
+    import os
+    import secrets
+    import stat
+    import time
+
+    ts = time.time() if now is None else float(now)
+    hdir = handoff_dir(root)
+    purge_expired_handoffs(root, now=ts)
+
+    if source_path.is_symlink():
+        raise ValueError("berkas handoff tidak boleh berupa symlink")
+    handoff_parent = root / ".handoff"
+    # Reject symlinks strictly along components inside .handoff (never walk OS roots like macOS /var or /tmp).
+    abs_src = source_path.absolute()
+    for base in (handoff_parent.absolute(), handoff_parent.resolve()):
+        try:
+            rel_inside = abs_src.relative_to(base)
+        except ValueError:
+            continue
+        cur = handoff_parent
+        for part in rel_inside.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise ValueError("berkas handoff di folder transfer tidak boleh berupa symlink")
+
+    try:
+        st = os.lstat(source_path)
+    except OSError as exc:
+        raise FileNotFoundError(f"berkas handoff tidak ditemukan: {source_path}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("berkas handoff harus berupa file biasa")
+    if source_path.suffix.lower() != ".csv":
+        raise ValueError("berkas handoff harus berformat .csv")
+    if st.st_size <= 0 or st.st_size > max_bytes:
+        raise ValueError(f"ukuran berkas handoff harus 1 B – {max_bytes} B")
+    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+        raise PermissionError("berkas handoff bukan milik pengguna ini")
+
+    token = secrets.token_hex(16)
+    dest_csv = hdir / f"{token}.csv"
+    dest_meta = hdir / f"{token}.json"
+    original_name = safe_name(source_path.name)
+
+    resolved_hdir = hdir.resolve()
+    resolved_src = source_path.resolve()
+    inside_handoff = resolved_src.parent == resolved_hdir
+    if inside_handoff:
+        if source_path.parent.is_symlink() or abs_src.parent.resolve() != resolved_hdir:
+            raise ValueError("berkas handoff di folder transfer tidak boleh melalui symlink")
+        if re.fullmatch(r"[0-9a-f]{32}", source_path.stem) and (
+            (hdir / f"{source_path.stem}.json").exists() or (hdir / f"{source_path.stem}.claiming").exists()
+        ):
+            raise ValueError("berkas handoff sudah terdaftar dalam antrean")
+        if (ts - st.st_mtime) > HANDOFF_TTL_SECONDS:
+            raise ValueError("berkas handoff sudah kedaluwarsa (> 30 menit)")
+        os.replace(source_path, dest_csv)
+    else:
+        tmp_csv = hdir / f".{token}.csv.tmp"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = -1
+        try:
+            fd = os.open(source_path, flags)
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise ValueError("berkas handoff harus berupa file biasa")
+            if hasattr(os, "getuid") and fst.st_uid != os.getuid():
+                raise PermissionError("berkas handoff bukan milik pengguna ini")
+            if fst.st_size <= 0 or fst.st_size > max_bytes:
+                raise ValueError(f"ukuran berkas handoff harus 1 B – {max_bytes} B")
+            total = 0
+            with os.fdopen(fd, "rb") as src, open(tmp_csv, "wb") as dst:
+                fd = -1
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"ukuran berkas handoff melebihi batas {max_bytes} B")
+                    dst.write(chunk)
+                if total <= 0:
+                    raise ValueError(f"ukuran berkas handoff harus 1 B – {max_bytes} B")
+                dst.flush()
+                os.fsync(dst.fileno())
+            os.replace(tmp_csv, dest_csv)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            tmp_csv.unlink(missing_ok=True)
+
+    meta = {
+        "protocol": HANDOFF_VERSION,
+        "token": token,
+        "file": dest_csv.name,
+        "original_name": original_name,
+        "created_at": ts,
+    }
+    tmp_meta = hdir / f".{token}.json.tmp"
+    try:
+        tmp_meta.write_text(json.dumps(meta), encoding="utf-8")
+        os.replace(tmp_meta, dest_meta)
+    except Exception:
+        dest_csv.unlink(missing_ok=True)
+        raise
+    finally:
+        tmp_meta.unlink(missing_ok=True)
+    return meta

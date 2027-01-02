@@ -169,7 +169,7 @@ Buka **`05 Hasil › Ringkasan`** (`#/ringkasan`):
 
 ### Arti 3 Peringatan Aktif di Kotak Peringatan / Meaning of Active Warnings
 
-1. **`DESAIN BELUM DIREKONSILIASI`** — Jadwal `14 periode` dan NPV `$610,23 jt` dihitung dari blok di dalam cangkang optimasi (*shell*). Penambahan volume permukaan desain bench (`+8,4% rock`, `+0,3% value`) belum dijadwalkan ulang. Periksa layar **`05 Hasil › Desain`** sebelum menerbitkan angka cadangan final.
+1. **`BASIS DESAIN RASTER`** — Jadwal `14 periode` dan NPV `$610,23 jt` dihitung dari blok di dalam cangkang optimasi (*shell*). PitOpt juga menjadwalkan ulang blok di dalam desain bench (`+8,4% rock`, `+0,3% value`): `15 periode`, dengan NPV `$56,03 jt` lebih tinggi dari shell. Jadwal ini memakai ambang blok `in_design ≥ 0,5`, dan biaya ramp serta desain detail belum dibuktikan. Periksa layar **`05 Hasil › Desain`** sebelum menerbitkan angka cadangan final.
 2. **`PIT TIDAK TERTUTUP`** — Cangkang pit RF `0.80` menyentuh lantai terbawah model (`z = 0`) di **29 blok** (dan pada RF `1.00` di **72 blok**), sementara 0 blok menyentuh batas samping (`lateral`). Ini sifat asli grid `marvin` (`17` jenjang saja) — bila ini data tambang Anda sendiri, perluas blok ke bawah agar optimasi berhenti murni karena ekonomi.
 3. **`ASUMSI`** — Menandai `3` parameter yang belum berasal dari dokumen studi (`sudut muka bench`, `truck_width_m`, `grade_pct`). Ganti nilainya dengan spesifikasi geoteknik dan armada tambang Anda.
 

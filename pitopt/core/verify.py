@@ -54,7 +54,9 @@ def wall_check(cfg: ProjectConfig, blocks: pd.DataFrame, elevation: Callable | N
     in_pit = blocks["in_pit"].to_numpy()
     _xs, _ys, surface = pit_surface_grid(blocks, in_pit, elevation)
     dx = float(blocks["dx"].iloc[0])
+    dy = float(blocks["dy"].iloc[0])
     dz = float(blocks["dz"].iloc[0])
+    slack = max(dx, dy)
     # a surface wall may be as steep as the steepest domain/sector allows; the cone check is the per-domain/sector test
     max_angle = max(a for _m, a in _angle_groups(cfg, blocks))
     if cfg.slope.sector_angles:
@@ -65,16 +67,17 @@ def wall_check(cfg: ProjectConfig, blocks: pd.DataFrame, elevation: Callable | N
     pit = blocks[in_pit]
     mined[pit["gi"].to_numpy() - blocks["gi"].min(), pit["gj"].to_numpy() - blocks["gj"].min()] = True
 
-    cells = int(radius_m // dx)
+    cells_i = int(radius_m // dx)
+    cells_j = int(radius_m // dy)
     worst, count, pairs = 0.0, 0, 0
     steepest = []
-    for di in range(-cells, cells + 1):
+    for di in range(-cells_i, cells_i + 1):
         if abs(di) >= surface.shape[0]:
             continue
-        for dj in range(-cells, cells + 1):
+        for dj in range(-cells_j, cells_j + 1):
             if abs(dj) >= surface.shape[1]:
                 continue
-            d = math.hypot(di, dj) * dx
+            d = math.hypot(di * dx, dj * dy)
             if d == 0 or d > radius_m:
                 continue
             a = surface[max(0, -di): surface.shape[0] - max(0, di), max(0, -dj): surface.shape[1] - max(0, dj)]
@@ -82,7 +85,7 @@ def wall_check(cfg: ProjectConfig, blocks: pd.DataFrame, elevation: Callable | N
             m = mined[max(0, -di): mined.shape[0] - max(0, di), max(0, -dj): mined.shape[1] - max(0, dj)]
             rise = b - a
             valid = m & np.isfinite(rise)
-            allowed = d * tan + dz + dx * tan
+            allowed = d * tan + dz + slack * tan
             excess = np.where(valid, rise - allowed, -np.inf)
             pairs += int(valid.sum())
             bad = excess > 0
@@ -110,6 +113,7 @@ def _grid(blocks: pd.DataFrame, values: np.ndarray, fill: int) -> tuple[np.ndarr
 def _cone_pairs(
     shape: tuple,
     dx: float,
+    dy: float,
     dz: float,
     tan: float,
     levels: int,
@@ -125,10 +129,10 @@ def _cone_pairs(
             r = level * dz / tan - slack_m
             if r < 0:
                 continue
-            rc = int(r // dx)
-            for di in range(-rc, rc + 1):
-                for dj in range(-rc, rc + 1):
-                    if math.hypot(di, dj) * dx <= r:
+            ri, rj = int(r // dx), int(r // dy)
+            for di in range(-ri, ri + 1):
+                for dj in range(-rj, rj + 1):
+                    if math.hypot(di * dx, dj * dy) <= r:
                         yield level, di, dj
         return
 
@@ -139,14 +143,14 @@ def _cone_pairs(
         max_r = level * dz / tan_min - slack_m
         if max_r < 0:
             continue
-        rc = int(max_r // dx)
-        for di in range(-rc, rc + 1):
-            for dj in range(-rc, rc + 1):
-                dist = math.hypot(di, dj) * dx
+        ri, rj = int(max_r // dx), int(max_r // dy)
+        for di in range(-ri, ri + 1):
+            for dj in range(-rj, rj + 1):
+                dist = math.hypot(di * dx, dj * dy)
                 if dist == 0.0:
                     eff_ang = min_ang
                 else:
-                    brg = math.degrees(math.atan2(di * dx, dj * dx)) % 360.0
+                    brg = math.degrees(math.atan2(di * dx, dj * dy)) % 360.0
                     sec_ang = sector_angle_at_bearing(brg, sector_angles, default_ang)
                     eff_ang = min(default_ang, sec_ang) if combine_min else sec_ang
                 if dist <= level * dz / math.tan(math.radians(eff_ang)) - slack_m:
@@ -163,7 +167,8 @@ def _shifted(grid: np.ndarray, k, i, j, level, di, dj):
 def cone_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -> dict:
     """Every block in the pit must have every block of its true cone in the
     pit too. Uses each block's own domain angle directly, not the solver's template."""
-    dx, dz = float(blocks["dx"].iloc[0]), float(blocks["dz"].iloc[0])
+    dx, dy, dz = float(blocks["dx"].iloc[0]), float(blocks["dy"].iloc[0]), float(blocks["dz"].iloc[0])
+    slack = max(dx, dy)
     state, shape = _grid(blocks, blocks["in_pit"].to_numpy().astype(int), -1)
     grid_row = _grid(blocks, np.arange(len(blocks)), -1)[0]
     k, i, j = np.nonzero(state == 1)
@@ -177,7 +182,7 @@ def cone_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -> di
         ks, is_, js = k[sel], i[sel], j[sel]
         tan = math.tan(math.radians(angle))
         for level, di, dj in _cone_pairs(
-            shape, dx, dz, tan, levels, slack_m=dx,
+            shape, dx, dy, dz, tan, levels, slack_m=slack,
             sector_angles=cfg.slope.sector_angles or None, base_angle_deg=angle, combine_min=has_dom,
         ):
             ok, above = _shifted(state, ks, is_, js, level, di, dj)
@@ -189,7 +194,8 @@ def cone_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -> di
 
 def schedule_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -> dict:
     """No block may be mined in an earlier period than a block in its cone."""
-    dx, dz = float(blocks["dx"].iloc[0]), float(blocks["dz"].iloc[0])
+    dx, dy, dz = float(blocks["dx"].iloc[0]), float(blocks["dy"].iloc[0]), float(blocks["dz"].iloc[0])
+    slack = max(dx, dy)
     period, shape = _grid(blocks, blocks["period"].to_numpy().astype(int), 0)
     grid_row = _grid(blocks, np.arange(len(blocks)), -1)[0]
     k, i, j = np.nonzero(period > 0)
@@ -203,12 +209,14 @@ def schedule_check(cfg: ProjectConfig, blocks: pd.DataFrame, levels: int = 40) -
             continue
         tan = math.tan(math.radians(angle))
         for level, di, dj in _cone_pairs(
-            shape, dx, dz, tan, levels, slack_m=dx,
+            shape, dx, dy, dz, tan, levels, slack_m=slack,
             sector_angles=cfg.slope.sector_angles or None, base_angle_deg=angle, combine_min=has_dom,
         ):
             ok, above = _shifted(period, k[sel], i[sel], j[sel], level, di, dj)
+            _, above_row = _shifted(grid_row, k[sel], i[sel], j[sel], level, di, dj)
             hit = np.zeros(len(sel), dtype=bool)
-            hit[np.flatnonzero(ok)[above > p[sel][ok]]] = True
+            violated = (above_row >= 0) & ((above == 0) | (above > p[sel][ok]))
+            hit[np.flatnonzero(ok)[violated]] = True
             bad[sel] |= hit
     return {"blocks_mined_before_a_block_in_their_cone": int(bad.sum()), "periods": int(p.max())}
 

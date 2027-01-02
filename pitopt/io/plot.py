@@ -18,6 +18,7 @@ import pandas as pd
 def write_review_plot(
     xs: np.ndarray, ys: np.ndarray, grid_z: np.ndarray, report: pd.DataFrame, path: str, title: str,
     in_volume: bool = False,
+    currency: str = "USD",
 ) -> None:
     import matplotlib
 
@@ -51,12 +52,12 @@ def write_review_plot(
         ax3.plot(rf, report["npv_best"] / 1e6, "o-", color="#1f77b4", label="NPV best case")
         ax3.plot(rf, report["npv_worst"] / 1e6, "s-", color="#d62728", label="NPV worst case")
         ax3.plot(rf, report["npv_average"] / 1e6, "--", color="#555555", label="NPV average")
-        ax3.set_ylabel("Discounted NPV (millions)")
-        title = f"Pit by pit — discounted NPV and {quantity}"
+        ax3.set_ylabel(f"Discounted NPV (millions {currency})")
+        title = f"Pit by pit — discounted NPV ({currency}) and {quantity}"
     else:
         ax3.plot(rf, report["value"] / 1e6, "o-", color="#1f77b4", label="Undiscounted value")
-        ax3.set_ylabel("Value at planning price (millions)")
-        title = f"Pit by pit — value and {quantity}"
+        ax3.set_ylabel(f"Value at planning price (millions {currency})")
+        title = f"Pit by pit — value ({currency}) and {quantity}"
     if "final_pit" in report and report["final_pit"].any():
         chosen = float(rf[report["final_pit"]].iloc[0])
         ax3.axvline(chosen, color="#2a9d8f", linewidth=2, alpha=0.7)

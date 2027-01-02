@@ -8,7 +8,7 @@ import { S, scenarioMeta, select, notify, setDraft, loadProjects2 } from "./stor
 import { D } from "./design/core.js";
 import { A } from "./actions.js";
 import { startRun } from "./run.js";
-import { api, qs, clone, getPath } from "./util.js";
+import { api, qs, clone, getPath, reportUnits, unitLabels, matAmt } from "./util.js";
 
 const ALLOWED_VIEWS = Object.freeze([
   "ringkasan", "pit-by-pit", "pit-final", "pushback", "rencana", "desain", "blok", "sensitivitas", "3d",
@@ -891,15 +891,17 @@ const COMMANDS = {
       let chart = null;
       if (shells.ok && shells.data?.rows?.length) {
         const rows = shells.data.rows.filter((r) => !r.empty);
+        const u = reportUnits(S.results), L = unitLabels(u);
+        const curEn = u.currency ? `M ${u.currency}` : "M";
         const custom = await COMMANDS["plot.custom"].run({
           title: `${S.project || "PitOpt"} — Pit-by-Pit Ore & NPV`,
           type: "bar",
           x: rows.map((r) => `RF ${Number(r.rf).toFixed(2)}`),
-          y: rows.map((r) => Number(r.ore_t || 0) / 1e6),
+          y: rows.map((r) => Number(matAmt(r, "ore", u) || 0) / 1e6),
           xLabel: "Revenue Factor",
-          yLabel: "Ore (Mt)",
+          yLabel: `Ore (${L.matM})`,
           y2: rows.map((r) => Number(r.npv_avg ?? r.value ?? 0) / 1e6),
-          y2Label: "NPV / Value (M USD)",
+          y2Label: `NPV / Value (${curEn})`,
         });
         if (custom.ok) chart = custom.data;
       }

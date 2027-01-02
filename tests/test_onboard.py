@@ -338,5 +338,123 @@ def test_inspect_csv_handles_all_nan_inf_and_mixed_text_columns_json_safely(tmp_
     assert any("non-numerik" in w for w in info_bdl["warnings"])
 
 
+def test_project_profile_diff(tmp_path):
+    """WP-44 (GS-03): profile suggestions respect strict allowlist, compatibility, and never alter old files."""
+    from pitopt.config import ProjectConfig
+    from pitopt.geosuite_handoff import create_project, preview_geosuite
+    from pitopt.ui.onboard import compare_project_profile, profile_suggestions
+    from tests.test_geosuite_handoff import ECONOMICS, _with_metadata_v1, geosuite_csv
+
+    # Tin revision 7 (EPSG:32748, domain KAK)
+    rev7_dir = tmp_path / "rev7"
+    rev7_dir.mkdir()
+    rev7_csv, _ = geosuite_csv(rev7_dir, unit="kg/m³", element="sn_kgm3", crs="EPSG:32748")
+    _with_metadata_v1(rev7_csv, project_name="Timah Uji", domain="KAK", revision="7", source_revision="5")
+
+    projects_dir = tmp_path / "projects"
+    projects_dir.mkdir()
+    old_yaml, _ = create_project(str(rev7_csv), "Timah Uji", projects_dir=str(projects_dir), **ECONOMICS)
+    out_dir = old_yaml.parent / "outputs"
+    out_dir.mkdir(exist_ok=True)
+    old_report = out_dir / "timah_uji_results.json"
+    old_report.write_text('{"ok": true}\n', encoding="utf-8")
+    original = old_yaml.read_bytes()
+    original_report = old_report.read_bytes()
+    old_cfg = ProjectConfig.from_yaml(str(old_yaml))
+
+    # Same CSV (solid=True -> unestimated_blocks=0) -> same_project=True, conflicting policy -> False
+    same_prev = preview_geosuite(rev7_csv)
+    assert same_prev["unestimated_blocks"] == 0
+    same_cmp = compare_project_profile(old_cfg, same_prev, project_id="timah_uji", scenario_id="project", scenario_label="Dasar")
+    assert same_cmp["same_project"] is True
+    assert same_cmp["mode"] == "open_existing"
+
+    diff_pol_cmp = compare_project_profile(
+        old_cfg, {**same_prev, "unestimated_action": "drop"}, project_id="timah_uji", scenario_id="project", scenario_label="Dasar"
+    )
+    assert diff_pol_cmp["same_project"] is False
+
+    # Model with unestimated_blocks > 0 (solid=False): unspecified policy fails closed, matching passes
+    unest_dir = tmp_path / "unest"
+    unest_dir.mkdir()
+    unest_csv, _ = geosuite_csv(unest_dir, unit="kg/m³", element="sn_kgm3", crs="EPSG:32748", solid=False)
+    _with_metadata_v1(unest_csv, project_name="Timah Unest", domain="KAK", revision="7", source_revision="5")
+    unest_yaml, _ = create_project(
+        str(unest_csv), "Timah Unest", projects_dir=str(projects_dir), unestimated_action="zero_waste", **ECONOMICS
+    )
+    unest_cfg = ProjectConfig.from_yaml(str(unest_yaml))
+    unest_prev = preview_geosuite(unest_csv)
+    assert unest_prev["unestimated_blocks"] > 0
+    assert compare_project_profile(unest_cfg, unest_prev, project_id="timah_unest", scenario_id="project")["same_project"] is False
+    drop_cmp = compare_project_profile(unest_cfg, {**unest_prev, "unestimated_action": "drop"}, project_id="timah_unest", scenario_id="project")
+    assert drop_cmp["same_project"] is False
+    assert any(ch["field"] == "unestimated_action" for ch in drop_cmp["changes"])
+    assert compare_project_profile(unest_cfg, {**unest_prev, "unestimated_action": "zero_waste"}, project_id="timah_unest", scenario_id="project")["same_project"] is True
+
+    same_prev_match = {**same_prev, "unestimated_action": old_cfg.block_model.unestimated_action}
+
+    # Mixed volume + tonne cost basis clears cost fields instead of suggesting 0.0
+    import copy
+
+    mixed_cfg = copy.deepcopy(old_cfg)
+    mixed_cfg.economics.mining_cost_per_volume = 1.5
+    mixed_cfg.economics.processing_cost_per_tonne = 2.0
+    mixed_cmp = compare_project_profile(mixed_cfg, same_prev_match, project_id="timah_uji", scenario_id="project")
+    for k in ("economics.cost_basis", "economics.mining_cost", "economics.processing_cost", "economics.rehabilitation_cost"):
+        assert k not in mixed_cmp["suggestions"]
+        assert k in mixed_cmp["cleared"]
+
+    # One-sided None CRS clears slope
+    no_crs_cmp = compare_project_profile(old_cfg, {**same_prev_match, "crs": None}, project_id="timah_uji", scenario_id="project")
+    assert "slope.overall_angle_deg" in no_crs_cmp["cleared"]
+
+    # Tin revision 8 with CRS changed (EPSG:32749)
+    rev8_dir = tmp_path / "rev8"
+    rev8_dir.mkdir()
+    rev8_csv, _ = geosuite_csv(rev8_dir, unit="kg/m³", element="sn_kgm3", crs="EPSG:32749")
+    _with_metadata_v1(rev8_csv, project_name="Timah Uji", domain="KAK", revision="8", source_revision="6")
+    rev8_prev = preview_geosuite(rev8_csv)
+    suggestions = profile_suggestions(old_cfg, rev8_prev)
+    assert "economics.currency" in suggestions
+    assert not {"block_model.density", "block_model.density_col", "block_model.path", "surface.path"} & suggestions.keys()
+
+    rev8_cmp = compare_project_profile(old_cfg, rev8_prev, project_id="timah_uji", scenario_id="project", scenario_label="Dasar")
+    assert rev8_cmp["same_project"] is False
+    assert rev8_cmp["mode"] == "new_revision"
+    assert "slope.overall_angle_deg" not in rev8_cmp["suggestions"]
+    assert "slope.overall_angle_deg" in rev8_cmp["cleared"]
+    changed_fields = {c["field"] for c in rev8_cmp["changes"]}
+    assert {"revision", "crs"} <= changed_fields
+
+    # Nickel project compared against tin profile -> clears commodity/unit/domain/CRS-incompatible fields
+    ni_dir = tmp_path / "ni"
+    ni_dir.mkdir()
+    ni_csv, _ = geosuite_csv(ni_dir, unit="%", element="ni_pct", density="1.5", crs="EPSG:32748")
+    _with_metadata_v1(ni_csv, project_name="Nikel Uji", domain="SAP", revision="3", source_revision="2")
+    ni_prev = preview_geosuite(ni_csv)
+    ni_sugg = profile_suggestions(old_cfg, ni_prev)
+    assert "economics.currency" in ni_sugg
+    assert "schedule.discount_rate" in ni_sugg
+    assert "schedule.periods" in ni_sugg
+    for dropped in (
+        "economics.price",
+        "economics.price_unit",
+        "economics.mining_cost",
+        "economics.processing_cost",
+        "economics.plant_recovery",
+        "slope.overall_angle_deg",
+        "block_model.density",
+        "block_model.density_col",
+        "block_model.path",
+        "surface.path",
+    ):
+        assert dropped not in ni_sugg
+
+    # Old project files untouched
+    assert old_yaml.read_bytes() == original
+    assert old_report.read_bytes() == original_report
+
+
+
 
 

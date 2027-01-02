@@ -978,3 +978,97 @@ def test_scipy_dinic_quantization_guard_preserves_marginal_ore_under_extreme_dyn
     assert np.array_equal(got_dinic, got_exact)
 
 
+def _brute_force_closure(values: np.ndarray, arcs: np.ndarray) -> tuple[float, np.ndarray]:
+    n = len(values)
+    best_val = 0.0
+    best_mask = np.zeros(n, dtype=bool)
+    u = arcs[:, 0] if len(arcs) else np.empty(0, dtype=np.int64)
+    v = arcs[:, 1] if len(arcs) else np.empty(0, dtype=np.int64)
+    for bits in range(1 << n):
+        mask = np.array([(bits >> i) & 1 for i in range(n)], dtype=bool)
+        if len(arcs) and np.any(mask[u] & ~mask[v]):
+            continue
+        val = float(values[mask].sum())
+        if val > best_val:
+            best_val = val
+            best_mask = mask
+    return best_val, best_mask
+
+
+@pytest.mark.parametrize("method", ["scipy_dinic", "edmonds_karp", "preflow_push"])
+def test_closure_rounding_gap(method):
+    # Audit R2 case 1: net margin +1 drowned by 1e9 scaling.
+    pair = solve_max_closure(np.array([1_000_000_001.0, -1_000_000_000.0]), np.array([[0, 1]], dtype=np.int64), method=method)
+    assert pair.tolist() == [True, True]
+
+    # Audit R2 case 2: tiny positive block across 2000 and 2001 nodes with no arcs.
+    # Zero-value nodes may sit on either side of an exact tie; objective must stay exact.
+    for total_len in (2000, 2001):
+        vals = np.concatenate([np.array([1e9, -10.0, 0.1]), np.zeros(total_len - 3)])
+        padded = solve_max_closure(vals, np.empty((0, 2), dtype=np.int64), method=method)
+        assert padded[:3].tolist() == [True, False, True]
+        assert float(vals[padded].sum()) == pytest.approx(1e9 + 0.1, rel=0.0, abs=1e-9)
+
+    # Controls: net zero and net negative pairs.
+    zero_pair = solve_max_closure(np.array([1_000_000_000.0, -1_000_000_000.0]), np.array([[0, 1]], dtype=np.int64), method=method)
+    assert float(np.array([1_000_000_000.0, -1_000_000_000.0])[zero_pair].sum()) == 0.0
+    neg_pair = solve_max_closure(np.array([999_999_999.0, -1_000_000_000.0]), np.array([[0, 1]], dtype=np.int64), method=method)
+    assert neg_pair.tolist() == [False, False]
+
+    # Mixed components + isolated nodes.
+    mixed_vals = np.array([1_000_000_001.0, -1_000_000_000.0, 100.0, -40.0, 0.1, -0.1])
+    mixed_arcs = np.array([[0, 1], [2, 3]], dtype=np.int64)
+    mixed = solve_max_closure(mixed_vals, mixed_arcs, method=method)
+    assert mixed.tolist() == [True, True, True, True, True, False]
+
+    # Brute-force enumeration oracle on 30 small connected DAGs with extreme dynamic range.
+    rng = np.random.default_rng(47)
+    for seed_i in range(30):
+        n = int(rng.integers(6, 10))
+        arc_list = [(0, 1)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if (i, j) != (0, 1) and rng.random() < 0.30:
+                    arc_list.append((i, j))
+        arcs_i = np.array(arc_list, dtype=np.int64)
+        magnitudes = rng.choice([0.1, 1.0, 10.0, 1e3, 1e6, 1e9], size=n)
+        signs = rng.choice([-1.0, 1.0], size=n)
+        vals_i = magnitudes * signs
+        if seed_i % 3 == 0:
+            vals_i[0], vals_i[1] = 1_000_000_001.0, -1_000_000_000.0
+        best_val, _ = _brute_force_closure(vals_i, arcs_i)
+        got = solve_max_closure(vals_i, arcs_i, method=method)
+        assert not np.any(got[arcs_i[:, 0]] & ~got[arcs_i[:, 1]])
+        assert float(vals_i[got].sum()) == pytest.approx(best_val, rel=0.0, abs=1e-9), f"seed={seed_i}"
+
+    # Underflow-to-zero in certificate ceiling (Neon review Finding 1).
+    big = float(1 << 665)
+    uf = solve_max_closure(np.array([big, -big, 1e-200]), np.array([[2, 0], [0, 1]], dtype=np.int64), method=method)
+    assert uf.tolist() == [True, True, True]
+
+    # Tiny finite total must fall back instead of raising OverflowError (Finding 2).
+    tiny_vals = np.array([1e-300, -1e-300])
+    tiny = solve_max_closure(tiny_vals, np.array([[0, 1]], dtype=np.int64), method=method)
+    assert float(tiny_vals[tiny].sum()) == 0.0
+    tiny_pos = solve_max_closure(np.array([2e-300, -1e-300]), np.array([[0, 1]], dtype=np.int64), method=method)
+    assert tiny_pos.tolist() == [True, True]
+
+    # Self-loops must not drop isolated positive blocks (Finding 3).
+    loop_only = solve_max_closure(np.array([100.0]), np.array([[0, 0]], dtype=np.int64), method=method)
+    assert loop_only.tolist() == [True]
+    loop_mixed = solve_max_closure(
+        np.array([100.0, 10.0, -5.0, 20.0, -5.0]),
+        np.array([[0, 0], [1, 2], [3, 4]], dtype=np.int64),
+        method=method,
+    )
+    assert loop_mixed.tolist() == [True, True, True, True, True]
+
+    # Duplicate precedence arcs must not wrap SciPy int32 capacities (Finding 4).
+    dup = solve_max_closure(
+        np.array([10.0, -20.0]),
+        np.array([[0, 1], [0, 1], [0, 1]], dtype=np.int64),
+        method=method,
+    )
+    assert dup.tolist() == [False, False]
+
+

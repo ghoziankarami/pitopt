@@ -31,8 +31,8 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 
-from ..config import ProjectConfig
-from ..core.economics import marginal_cutoff_grades, product_margin
+from ..config import ProjectConfig, material_basis
+from ..core.economics import product_margin
 from ..core.precedence import auto_bench_levels, effective_slope
 from ..core.schedule import schedule_summary
 from ..core.sensitivity import breakeven_price_factor
@@ -195,17 +195,32 @@ def _params(cfg: ProjectConfig) -> dict:
     return raw
 
 
-def _derived(cfg: ProjectConfig) -> dict:
+def _derived(cfg: ProjectConfig, blocks: pd.DataFrame | None = None) -> dict:
     """The live panel of the Parameter screen — computed here so the UI can
     show the engine's own numbers rather than its own approximation."""
+    from ..pipeline import cutoff_summary
+
     econ = cfg.economics
     bm = cfg.block_model
+    info = cutoff_summary(cfg, blocks)
     margins = {p.name: _num(product_margin(econ, p)) for p in econ.products}
-    cutoffs = {key: _num(value) for key, value in marginal_cutoff_grades(econ, 1.0, bm.density).items()}
+    cutoffs = {key: _num(value) for key, value in info["marginal_plant"].items()}
     levels = cfg.slope.max_bench_levels or auto_bench_levels(cfg.slope.overall_angle_deg, min(bm.dx, bm.dy), bm.dz)
     eff = effective_slope(cfg.slope.overall_angle_deg, min(bm.dx, bm.dy), bm.dz, levels)
-    return {"margins": margins, "cutoffs": cutoffs, "template_levels": levels,
-            "effective_axis_deg": eff["axis_deg"], "effective_diagonal_deg": eff["diagonal_deg"]}
+    out = {
+        "margins": margins,
+        "cutoffs": cutoffs,
+        "template_levels": levels,
+        "effective_axis_deg": eff["axis_deg"],
+        "effective_diagonal_deg": eff["diagonal_deg"],
+    }
+    if info["density_source"] != "config":
+        out["cutoff_density"] = _num(info["density"])
+        out["cutoff_density_source"] = info["density_source"]
+    marginal_reasons = {k: v for k, v in info["reasons"].items() if info["marginal_plant"].get(k) is None}
+    if marginal_reasons:
+        out["cutoff_reasons"] = marginal_reasons
+    return out
 
 
 def _kpis(cfg: ProjectConfig, result, row: pd.Series) -> dict:
@@ -228,7 +243,10 @@ def _kpis(cfg: ProjectConfig, result, row: pd.Series) -> dict:
     products = {p.name: {"tonnes": _num(row[f"{p.name}_tonnes"]), "price": p.price, "price_unit": p.price_unit,
                          "recovery": p.plant_recovery, "margin": _num(product_margin(econ, p))}
                 for p in econ.products}
-    return {
+    eff_cap = getattr(result, "effective_capacity", None)
+    if eff_cap is None and cfg.schedule.enabled:
+        eff_cap = cfg.schedule.ore_capacity
+    out = {
         "final_rf": _num(result.final_rf), "final_shell": int(result.final_shell),
         "final_reason": result.final_reason,
         "value_undiscounted": _num(row["value"]),
@@ -244,9 +262,27 @@ def _kpis(cfg: ProjectConfig, result, row: pd.Series) -> dict:
         "breakeven": breakeven, "leverage": leverage, "products": products,
         "design_change": {k: _num(result.design.get(k)) for k in ("rock_tonnes_change", "ore_tonnes_change", "value_change")}
         if result.design else None,
-        "capacity": cfg.schedule.ore_capacity if cfg.schedule.enabled else None,
+        "capacity": _num(eff_cap) if cfg.schedule.enabled else None,
         "discount_rate": cfg.schedule.discount_rate if cfg.schedule.enabled else None,
     }
+    if cfg.schedule.enabled and cfg.schedule.periods is not None:
+        out["target_periods"] = int(cfg.schedule.periods)
+    mb = material_basis(cfg)
+    if mb["in_volume"]:
+        rock_m3 = float(row["volume"])
+        ore_m3 = float(row["ore_volume"])
+        waste_m3 = rock_m3 - ore_m3
+        feed_m3 = float(row["feed_volume"]) if "feed_volume" in row.index else ore_m3
+        out.update({
+            "material_unit": "m3",
+            "density_known": mb["density_known"],
+            "rock_m3": _num(rock_m3),
+            "ore_m3": _num(ore_m3),
+            "waste_m3": _num(waste_m3),
+            "feed_m3": _num(feed_m3),
+            "strip_ratio_m3": _num(waste_m3 / ore_m3) if ore_m3 > 0 else None,
+        })
+    return out
 
 
 def _warnings(cfg: ProjectConfig, result, kpis: dict, assumptions: list) -> list:
@@ -256,12 +292,43 @@ def _warnings(cfg: ProjectConfig, result, kpis: dict, assumptions: list) -> list
         out.append({"level": "peringatan", "tag": "DENSITAS BELUM DIKETAHUI", "link": "plan",
                     "text": "Angka tonase batuan, bijih dan waste pada proyek ini adalah meter kubik (m³). "
                             "Hanya tonase produk yang berupa massa."})
-    if result.design:
-        out.append({"level": "peringatan", "tag": "DESAIN BELUM DIREKONSILIASI", "link": "desain",
-                    "text": "Jadwal dan NPV berbasis shell optimasi. Material desain bench belum dijadwalkan dan dihitung biayanya secara penuh."})
-        if cfg.slope.domain_angles:
-            out.append({"level": "peringatan", "tag": "SUDUT DOMAIN", "link": "desain",
-                        "text": "Desain bench seragam belum menerapkan batas sudut per domain. Review geoteknik diperlukan."})
+    from ..pipeline import design_basis_status
+
+    st = design_basis_status(cfg, result)
+    if st["design_enabled"]:
+        if st["has_schedule_reconciliation"]:
+            diff_str = f"{st['raster_npv_diff']:+,.0f}" if st["raster_npv_diff"] is not None else "n/a"
+            out.append({"level": "peringatan", "tag": "BASIS DESAIN RASTER", "link": "desain",
+                        "text": "Rekonsiliasi volume memakai fraksi bench desain; jadwal raster memakai ambang in_design ≥ 0,5 "
+                                f"(selisih NPV {diff_str} vs shell). Biaya ramp/desain detail belum dibuktikan oleh keduanya."})
+        else:
+            out.append({"level": "peringatan", "tag": "DESAIN BELUM DIREKONSILIASI", "link": "desain",
+                        "text": "Jadwal dan NPV berbasis shell optimasi. Material desain bench belum dijadwalkan dan dihitung biayanya secara penuh."})
+        if st["has_domain_angles"]:
+            if st["domain_geometry_method"] == "conservative_elevation_envelope":
+                out.append({"level": "peringatan", "tag": "ENVELOPE DOMAIN KONSERVATIF", "link": "desain",
+                            "text": "Geometri bench seragam memakai envelope elevasi konservatif dari sudut per domain "
+                                    "(bukan model geoteknik 3D lokal). Review geoteknik tetap diperlukan."})
+            else:
+                out.append({"level": "peringatan", "tag": "SUDUT DOMAIN", "link": "desain",
+                            "text": "Desain bench seragam belum menerapkan batas sudut per domain. Review geoteknik diperlukan."})
+    if st["detail_enabled"] and st["detail_status"] == "BLOKIR":
+        checks_txt = ", ".join(st["detail_blocking_checks"]) or "unknown"
+        out.append({"level": "blokir", "tag": "DESAIN DETAIL BLOKIR", "link": "desain",
+                    "text": f"Validasi desain detail berstatus BLOKIR pada: {checks_txt}. Selesaikan sebelum memakai desain ramp."})
+    if getattr(result, "schedule", None) is not None and "period" in result.blocks.columns:
+        unsched_in_pit = int((result.blocks["in_pit"] & (result.blocks["period"] == 0)).sum())
+        if unsched_in_pit > 0:
+            cap_txt = f" (lom_limit_periods={cfg.schedule.lom_limit_periods})" if cfg.schedule.lom_limit_periods is not None else ""
+            out.append({
+                "level": "peringatan",
+                "tag": "HORIZON TERBATAS",
+                "link": "rencana",
+                "count": unsched_in_pit,
+                "text": f"Jadwal berhenti sebelum seluruh pit shell tertambang{cap_txt}: "
+                        f"{unsched_in_pit:,} blok pit belum dijadwalkan (periode 0). "
+                        "NPV rencana dan sensitivitas memakai horizon aktif; urutan RF dan pushback memakai umur penuh shell.",
+            })
     if not result.closure["closed"]:
         out.append({"level": "peringatan", "tag": "PIT TIDAK TERTUTUP", "link": "plan",
                     "text": f"Pit menyentuh batas model di {result.closure['on_sides'] + result.closure['on_bottom']:,} blok "
@@ -378,16 +445,20 @@ def _qa(cfg: ProjectConfig, result, blocks: pd.DataFrame, surface_faces: int | N
     return {"checks": checks, "domain_class": sums, "reblock": reblock}
 
 
-def _inputs(blocks: pd.DataFrame) -> list:
-    return [
+def _inputs(blocks: pd.DataFrame, *, density_known: bool = True) -> list:
+    rows = [
         {"item": "Blok dipakai", "value": f"{len(blocks):,}", "unit": ""},
         {"item": "Easting", "value": f"{blocks['x'].min():,.1f} – {blocks['x'].max():,.1f}", "unit": "m"},
         {"item": "Northing", "value": f"{blocks['y'].min():,.1f} – {blocks['y'].max():,.1f}", "unit": "m"},
         {"item": "RL", "value": f"{blocks['z'].min():,.2f} – {blocks['z'].max():,.2f}", "unit": "m"},
         {"item": "Ukuran blok", "value": f"{blocks['dx'].iloc[0]:g} × {blocks['dy'].iloc[0]:g} × {blocks['dz'].iloc[0]:g}", "unit": "m"},
         {"item": "Volume total", "value": f"{blocks['volume'].sum():,.0f}", "unit": "m³"},
-        {"item": "Tonase total", "value": f"{blocks['rock_tonnes'].sum():,.0f}", "unit": "t"},
     ]
+    if density_known:
+        rows.append({"item": "Tonase total", "value": f"{blocks['rock_tonnes'].sum():,.0f}", "unit": "t"})
+    else:
+        rows.append({"item": "Densitas batuan", "value": "tidak diketahui (1.0 internal bukan pengukuran)", "unit": ""})
+    return rows
 
 
 def _files(out_dir: Path, name: str) -> list:
@@ -409,6 +480,7 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
     products = [p.name for p in cfg.economics.products]
     out_dir = Path(cfg.output.directory)
 
+    mb = material_basis(cfg)
     # ── pit by pit ──
     table = []
     for _, r in report.iterrows():
@@ -421,6 +493,16 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
             "final": bool(r.get("final_pit", False)),
             "products": {n: _num(r[f"{n}_tonnes"]) for n in products},
         }
+        if mb["in_volume"]:
+            rock_m3 = float(r["volume"])
+            ore_m3 = float(r["ore_volume"])
+            feed_m3 = float(r["feed_volume"]) if "feed_volume" in r.index else ore_m3
+            entry.update({
+                "rock_m3": _num(rock_m3),
+                "ore_m3": _num(ore_m3),
+                "waste_m3": _num(rock_m3 - ore_m3),
+                "feed_m3": _num(feed_m3),
+            })
         table.append(entry)
     filled = [t for t in table if not t["empty"] and t["npv_avg"] is not None]
     peak_avg = max(filled, key=lambda t: t["npv_avg"]) if filled else None
@@ -460,20 +542,53 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
                 "strip_ratio", "cash_flow", "discount_factor", "discounted_cash_flow", "cumulative_cash_flow", "npv"]
         keep += [f"{n}_tonnes" for n in products]
         cols = [c for c in keep if c in frame.columns]
-        return _rows(frame[cols])
+        rows_out = _rows(frame[cols])
+        if mb["in_volume"]:
+            for idx, rec in enumerate(frame.to_dict("records")):
+                rock_m3 = float(rec.get("volume", 0.0))
+                ore_m3 = float(rec.get("ore_volume", 0.0))
+                feed_m3 = float(rec.get("feed_volume", ore_m3))
+                rows_out[idx].update({
+                    "rock_m3": _num(rock_m3),
+                    "ore_m3": _num(ore_m3),
+                    "waste_m3": _num(rock_m3 - ore_m3),
+                    "feed_m3": _num(feed_m3),
+                })
+        return rows_out
 
     # ── sensitivity ──
     sens = None
     if result.sensitivity is not None:
+        all_cols = [
+            c for c in (
+                "price_factor", "value", "scheduled_value", "npv", "ore_tonnes",
+                "waste_tonnes", "periods", "unscheduled_in_pit_blocks",
+            )
+            if c in result.sensitivity.columns
+        ]
         sens = {
-            "all": _rows(result.sensitivity[["price_factor", "value", "npv", "ore_tonnes", "waste_tonnes", "periods"]]),
+            "all": _rows(result.sensitivity[all_cols]),
             "per_product": {},
             "breakeven": _num(breakeven_price_factor(result.sensitivity)),
             "breakeven_value": _num(breakeven_price_factor(result.sensitivity, "value")),
         }
+        unsched_in_pit = (
+            int((blocks["in_pit"] & (blocks["period"] == 0)).sum())
+            if "period" in blocks.columns and result.schedule is not None
+            else 0
+        )
+        if cfg.schedule.lom_limit_periods is not None or unsched_in_pit > 0:
+            sens["horizon_limited"] = bool(unsched_in_pit > 0)
+            sens["lom_limit_periods"] = cfg.schedule.lom_limit_periods
+            sens["unscheduled_in_pit_blocks"] = unsched_in_pit
+            sens["ranking_horizon"] = "full_shell_life"
         if result.sensitivity_by_product is not None:
+            pp_cols = [
+                c for c in ("price_factor", "value", "scheduled_value", "npv", "periods", "unscheduled_in_pit_blocks")
+                if c in result.sensitivity_by_product.columns
+            ]
             for name, part in result.sensitivity_by_product.groupby("product"):
-                sens["per_product"][name] = _rows(part[["price_factor", "value", "npv"]])
+                sens["per_product"][name] = _rows(part[pp_cols])
 
     # ── design ──
     design = None
@@ -518,6 +633,9 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
         saved[k] = np.where(np.isfinite(v), v, np.nan).astype("float32")
     np.savez_compressed(npz_path, **saved)
 
+    from ..pipeline import design_basis_status
+
+    st = design_basis_status(cfg, result)
     verification = ctx.get("verification") or {}
     doc = {
         "meta": {
@@ -525,8 +643,9 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
             "input_identity": ctx.get("input_identity"),
             "project": ctx.get("project", cfg.name), "scenario": ctx.get("scenario", cfg.name), "name": cfg.name,
             "engine_version": ctx.get("engine_version"), "run_at": ctx.get("run_at"), "duration_s": ctx.get("duration_s"),
-            "currency": cfg.economics.currency or CURRENCY, "shells": len(report), "blocks": int(len(blocks)),
+            "currency": mb["currency"], "shells": len(report), "blocks": int(len(blocks)),
             "config_path": cfg.source, "surfaces": npz_path.name,
+            **({"material_unit": "m3", "density_known": mb["density_known"]} if mb["in_volume"] else {}),
         },
         "verification": {
             "walls": verification.get("violations", (None, None, None))[0],
@@ -556,12 +675,13 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
         "sensitivity": sens,
         "design": design,
         "params": _params(cfg),
-        "derived": _derived(cfg),
+        "derived": _derived(cfg, blocks=result.blocks),
         "provenance": cfg.provenance or {},
         "plan_view": _plan_rasters(blocks),
         "grids3d": grids3d,
         "input_contract": {
-            "coordinate_convention": "centroid", "coordinate_unit": "m", "density_unit": "t/m3",
+            "coordinate_convention": "centroid", "coordinate_unit": "m",
+            "density_unit": "t/m3" if mb["density_known"] else "unknown (volumetric mode)",
             "crs": cfg.block_model.crs, "vertical_datum": cfg.block_model.vertical_datum,
             "source_row_field": blocks.attrs.get("source_row_field", "source_row"),
             "grade_units": {p.grade_col: p.grade_basis or cfg.economics.grade_basis for p in cfg.economics.products},
@@ -569,7 +689,7 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
         },
         "readiness": {
             "economic_basis": "optimisation_shell",
-            "design_economics_reconciled": False if result.design else None,
+            "design_economics_reconciled": st["has_schedule_reconciliation"] if st["design_enabled"] else None,
             "domain_angles_applied_to_uniform_benches": (
                 True if result.design and result.design.get("domain_geometry_method") == "conservative_elevation_envelope"
                 else False if cfg.slope.domain_angles and result.design else None
@@ -579,9 +699,14 @@ def write_results(cfg: ProjectConfig, result, ctx: dict) -> tuple[str, dict]:
                 if result.design and result.design.get("domain_geometry_method") is not None
                 else {}
             ),
+            **(
+                {"detail_design_status": st["detail_status"]}
+                if st["detail_enabled"] and st["detail_status"] is not None
+                else {}
+            ),
             "operational_design_certified": False,
         },
-        "inputs": _inputs(blocks),
+        "inputs": _inputs(blocks, density_known=mb["density_known"]),
         "qa": _qa(cfg, result, blocks, ctx.get("surface_faces"), reblock, _model_gap(blocks, xs, topo, ctx["face"])),
         "outputs": _files(out_dir, cfg.name),
     }

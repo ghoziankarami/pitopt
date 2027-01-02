@@ -53,6 +53,9 @@ def price_sensitivity(
     capacity_basis: str = "tonnes",
     products: list[str] | None = None,
     order: np.ndarray | None = None,
+    *,
+    lom_limit_periods: int | None = None,
+    max_periods: int = 100,
 ) -> pd.DataFrame:
     """
     Re-value and re-schedule the fixed pit across a range of price factors.
@@ -61,25 +64,38 @@ def price_sensitivity(
     case; leave it None to move every price together.
     """
     rows = []
+    in_pit_mask = np.asarray(in_pit, dtype=bool)
+    in_pit_count = int(in_pit_mask.sum())
     for factor in factors:
         revalued = value_blocks(blocks, _flexed(econ, factor, products))
         revalued["shell"] = blocks["shell"].to_numpy()
 
-        pit = revalued[in_pit]
+        pit = revalued[in_pit_mask]
         is_ore = pit["destination"].to_numpy() == ORE
         schedule = schedule_production(
-            revalued, in_pit, ore_capacity, total_capacity, discount_rate, capacity_basis=capacity_basis, order=order
+            revalued,
+            in_pit_mask,
+            ore_capacity,
+            total_capacity,
+            discount_rate,
+            max_periods=max_periods,
+            capacity_basis=capacity_basis,
+            order=order,
+            lom_limit_periods=lom_limit_periods,
         )
+        scheduled_blocks = len(schedule.attrs.get("block_period", ()))
 
         rows.append(
             {
                 "price_factor": factor,
                 "value": float(pit["value"].sum()),
-                "npv": float(schedule["discounted_cash_flow"].sum()),
+                "scheduled_value": float(schedule["cash_flow"].sum()) if len(schedule) else 0.0,
+                "npv": float(schedule["discounted_cash_flow"].sum()) if len(schedule) else 0.0,
                 "ore_tonnes": float(pit.loc[is_ore, "ore_tonnes"].sum()),
                 "waste_tonnes": float(pit.loc[~is_ore, "rock_tonnes"].sum()),
-                "periods": int(schedule["period"].max()),
+                "periods": int(schedule["period"].max()) if len(schedule) else 0,
                 "blocks_as_ore": int(is_ore.sum()),
+                "unscheduled_in_pit_blocks": max(0, in_pit_count - scheduled_blocks),
             }
         )
     return pd.DataFrame(rows)

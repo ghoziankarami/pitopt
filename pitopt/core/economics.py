@@ -23,6 +23,8 @@ RF 1.0 is waste at RF 0.6.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -76,7 +78,37 @@ def product_margin(econ: EconomicsConfig, product: ProductConfig, revenue_factor
     return net * (1.0 - econ.royalty_rate) - product.processing_cost_per_tonne * unit
 
 
-def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, rock_density: float = 1.0) -> dict:
+def cutoff_depends_on_density(
+    econ: EconomicsConfig,
+    product: ProductConfig,
+    *,
+    include_mining: bool = False,
+    include_rehab: bool = True,
+) -> bool:
+    """Return True iff rock_density does not cancel algebraically from this product's scalar cutoff."""
+    basis = _basis_of(product, econ)
+    has_vol_cost = econ.processing_cost_per_volume > 0
+    has_tonne_cost = econ.processing_cost_per_tonne > 0
+    if include_mining:
+        has_vol_cost = has_vol_cost or econ.mining_cost_per_volume > 0
+        has_tonne_cost = has_tonne_cost or econ.mining_cost_per_tonne > 0
+        if include_rehab:
+            has_vol_cost = has_vol_cost or econ.rehabilitation_cost_per_volume > 0
+            has_tonne_cost = has_tonne_cost or econ.rehabilitation_cost_per_tonne > 0
+    if basis in VOLUME_BASES or basis in VOLUMETRIC_MASS_BASES:
+        return has_tonne_cost
+    return has_vol_cost
+
+
+def _scalar_cutoff_blocked(econ: EconomicsConfig, product: ProductConfig) -> bool:
+    return bool(product.domain_recovery) or bool(econ.domain_processing_cost_per_tonne)
+
+
+def marginal_cutoff_grades(
+    econ: EconomicsConfig,
+    revenue_factor: float = 1.0,
+    rock_density: float | None = 1.0,
+) -> dict[str, float | None]:
     """
     Grade at which each product alone would cover the *ore-level*
     processing cost — the cost charged per tonne or cubic metre of plant
@@ -91,17 +123,30 @@ def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, r
     With several products these are indicative only. The destination
     decision is made on total block value, so a block below every single
     product cutoff can still pay once the products are combined.
-    """
-    feed_cost = econ.processing_cost_per_volume + rock_density * econ.processing_cost_per_tonne
-    feed_cost *= 1.0 + econ.dilution
 
-    cutoffs = {}
+    Returns ``None`` for a product when domain-specific recovery/processing
+    costs apply or when ``rock_density`` is ``None`` and does not cancel.
+    """
+    cutoffs: dict[str, float | None] = {}
     for product in econ.products:
-        basis = _basis_of(product, econ)
+        if _scalar_cutoff_blocked(econ, product):
+            cutoffs[product.name] = None
+            continue
         margin = product_margin(econ, product, revenue_factor)
         if margin <= 0:
             cutoffs[product.name] = float("inf")
             continue
+        needs_rho = cutoff_depends_on_density(econ, product, include_mining=False)
+        if rock_density is None and needs_rho:
+            cutoffs[product.name] = None
+            continue
+        rho = 1.0 if (rock_density is None or not needs_rho) else float(rock_density)
+        if needs_rho and (not math.isfinite(rho) or rho <= 0):
+            cutoffs[product.name] = None
+            continue
+        feed_cost = econ.processing_cost_per_volume + rho * econ.processing_cost_per_tonne
+        feed_cost *= 1.0 + econ.dilution
+        basis = _basis_of(product, econ)
         if feed_cost <= 0:
             cutoffs[product.name] = 0.0
             continue
@@ -110,7 +155,7 @@ def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, r
         if basis in VOLUME_BASES:
             payable_per_unit *= product.density
         elif basis not in VOLUMETRIC_MASS_BASES:
-            payable_per_unit *= rock_density
+            payable_per_unit *= rho
 
         cutoffs[product.name] = (feed_cost / payable_per_unit) * GRADE_DIVISOR[basis]
     return cutoffs
@@ -119,28 +164,41 @@ def marginal_cutoff_grades(econ: EconomicsConfig, revenue_factor: float = 1.0, r
 def breakeven_cutoff_grades(
     econ: EconomicsConfig,
     revenue_factor: float = 1.0,
-    rock_density: float = 1.0,
+    rock_density: float | None = 1.0,
     include_rehab: bool = True,
-) -> dict:
+) -> dict[str, float | None]:
     """Full break-even grade where one product covers mining + processing (+ rehabilitation if `include_rehab=True`).
 
     Used in Competent Person reserve audits (e.g., total-mining / alluvial / mineral-sands reviews) to check
     the full economic pit boundary grade with and without rehabilitation cost.
-    """
-    c_vol = econ.mining_cost_per_volume + (econ.rehabilitation_cost_per_volume if include_rehab else 0.0)
-    c_t = econ.mining_cost_per_tonne + (econ.rehabilitation_cost_per_tonne if include_rehab else 0.0)
-    plant_per_insitu_m3 = econ.mining_recovery * (1.0 + econ.dilution) * (
-        econ.processing_cost_per_volume + rock_density * econ.processing_cost_per_tonne
-    )
-    total_cost_per_m3 = c_vol + rock_density * c_t + plant_per_insitu_m3
 
-    cutoffs = {}
+    Returns ``None`` for a product when domain-specific recovery/processing
+    costs apply or when ``rock_density`` is ``None`` and does not cancel.
+    """
+    cutoffs: dict[str, float | None] = {}
     for product in econ.products:
-        basis = _basis_of(product, econ)
+        if _scalar_cutoff_blocked(econ, product):
+            cutoffs[product.name] = None
+            continue
         margin = product_margin(econ, product, revenue_factor)
         if margin <= 0:
             cutoffs[product.name] = float("inf")
             continue
+        needs_rho = cutoff_depends_on_density(econ, product, include_mining=True, include_rehab=include_rehab)
+        if rock_density is None and needs_rho:
+            cutoffs[product.name] = None
+            continue
+        rho = 1.0 if (rock_density is None or not needs_rho) else float(rock_density)
+        if needs_rho and (not math.isfinite(rho) or rho <= 0):
+            cutoffs[product.name] = None
+            continue
+        c_vol = econ.mining_cost_per_volume + (econ.rehabilitation_cost_per_volume if include_rehab else 0.0)
+        c_t = econ.mining_cost_per_tonne + (econ.rehabilitation_cost_per_tonne if include_rehab else 0.0)
+        plant_per_insitu_m3 = econ.mining_recovery * (1.0 + econ.dilution) * (
+            econ.processing_cost_per_volume + rho * econ.processing_cost_per_tonne
+        )
+        total_cost_per_m3 = c_vol + rho * c_t + plant_per_insitu_m3
+        basis = _basis_of(product, econ)
         if total_cost_per_m3 <= 0:
             cutoffs[product.name] = 0.0
             continue
@@ -149,7 +207,7 @@ def breakeven_cutoff_grades(
         if basis in VOLUME_BASES:
             payable_per_m3_unit *= product.density
         elif basis not in VOLUMETRIC_MASS_BASES:
-            payable_per_m3_unit *= rock_density
+            payable_per_m3_unit *= rho
         cutoffs[product.name] = (total_cost_per_m3 / payable_per_m3_unit) * GRADE_DIVISOR[basis]
     return cutoffs
 
@@ -162,6 +220,7 @@ def value_blocks(df: pd.DataFrame, econ: EconomicsConfig, revenue_factor: float 
       volume         in-situ block volume
       rock_tonnes    in-situ tonnes (everything mined)
       ore_tonnes     diluted tonnes to the plant if the block is sent there
+      feed_volume    diluted volume to the plant if the block is sent there
       <NAME>_tonnes  saleable tonnes of each product
       revenue        gross revenue if processed
       value_ore      block value if processed
@@ -235,6 +294,7 @@ def value_blocks(df: pd.DataFrame, econ: EconomicsConfig, revenue_factor: float 
     out["volume"] = volume
     out["rock_tonnes"] = rock_tonnes
     out["ore_tonnes"] = ore_tonnes
+    out["feed_volume"] = ore_volume
     out["revenue"] = revenue
     out["value_ore"] = value_ore
     out["value_waste"] = value_waste

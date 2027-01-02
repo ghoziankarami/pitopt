@@ -271,3 +271,122 @@ def test_design_schedule_reconciliation_conserves_tonnes_and_npv(tmp_path):
     assert close(sr["total_cash_flow"], expected_cash, rel=1e-6, abs_=1.0)
     assert close(sr["shell_npv"], r["kpis"]["npv_plan"], rel=1e-6, abs_=1.0)
     assert close(sr["npv_diff"], sr["npv"] - sr["shell_npv"], rel=1e-6, abs_=1.0)
+
+
+def test_limited_life_sensitivity(tmp_path):
+    """WP-53 (SCH-02): Sensitivity factor 1.0 must match the scheduled plan NPV and period count
+    under lom_limit_periods (single/two-product, with/without classes, quarterly periods),
+    and unscheduled in-pit blocks must be flagged without altering golden/full-life runs."""
+    import copy
+
+    from pitopt.config import ProductConfig, ProjectConfig
+    from pitopt.pipeline import collect_warnings, run_notes
+    from pitopt.pipeline import run as run_pipeline
+
+    # (a) example_tin with lom_limit_periods=1 and sensitivity enabled (no class_col)
+    cfg = ProjectConfig.from_yaml(str(ROOT / "projects/example_tin/project.yaml"))
+    cfg.schedule.lom_limit_periods = 1
+    cfg.sensitivity.enabled = True
+    cfg.block_model.class_col = None
+    cfg.block_model.include_classes = []
+    cfg.output.directory = str(tmp_path / "cap1")
+    cfg.output.write_excel = False
+    cfg.output.write_pdf = False
+    cfg.output.write_3d = False
+    cfg.output.write_plot = False
+    cfg.output.write_dxf = False
+    result = run_pipeline(cfg, verbose=False)
+
+    base = result.sensitivity[np.isclose(result.sensitivity["price_factor"], 1.0)].iloc[0]
+    assert base.periods == len(result.schedule) == 1
+    assert base.npv == pytest.approx(result.schedule.discounted_cash_flow.sum())
+    assert (result.blocks.in_pit & result.blocks.period.eq(0)).any()
+    assert "unscheduled_in_pit_blocks" in base.index
+    assert int(base["unscheduled_in_pit_blocks"]) > 0
+    assert base["scheduled_value"] == pytest.approx(result.schedule.cash_flow.sum())
+
+    notes = run_notes(cfg, result)
+    assert notes["horizon_limited"] is True
+    assert notes["lom_limit_periods"] == 1
+    assert notes["unscheduled_in_pit_blocks"] > 0
+    assert notes["ranking_horizon"] == "full_shell_life"
+    assert any("lom_limit_periods" in w or "horizon" in w.lower() for w in collect_warnings(cfg, result))
+
+    doc = json.loads((tmp_path / "cap1" / f"{cfg.name}_results.json").read_text())
+    assert doc["sensitivity"]["horizon_limited"] is True
+    assert doc["sensitivity"]["lom_limit_periods"] == 1
+    assert doc["sensitivity"]["unscheduled_in_pit_blocks"] > 0
+    assert doc["sensitivity"]["ranking_horizon"] == "full_shell_life"
+    assert "HORIZON TERBATAS" in {w["tag"] for w in doc["warnings"]}
+    base_json = next(r for r in doc["sensitivity"]["all"] if np.isclose(r["price_factor"], 1.0))
+    assert base_json["scheduled_value"] == pytest.approx(result.schedule.cash_flow.sum())
+    assert base_json["unscheduled_in_pit_blocks"] == int(base["unscheduled_in_pit_blocks"])
+
+    # (a2) Non-binding lom_limit_periods=10 (pit finishes in 3) -> horizon_limited is False, no false truncation warning
+    cfg_nb = ProjectConfig.from_yaml(str(ROOT / "projects/example_tin/project.yaml"))
+    cfg_nb.schedule.lom_limit_periods = 10
+    cfg_nb.sensitivity.enabled = True
+    cfg_nb.output.directory = str(tmp_path / "nonbinding")
+    cfg_nb.output.write_excel = False
+    cfg_nb.output.write_pdf = False
+    cfg_nb.output.write_3d = False
+    cfg_nb.output.write_plot = False
+    cfg_nb.output.write_dxf = False
+    res_nb = run_pipeline(cfg_nb, verbose=False)
+    notes_nb = run_notes(cfg_nb, res_nb)
+    assert notes_nb["horizon_limited"] is False
+    assert notes_nb["lom_limit_periods"] == 10
+    assert notes_nb["unscheduled_in_pit_blocks"] == 0
+    assert not any("stops before mining the full pit shell" in w for w in collect_warnings(cfg_nb, res_nb))
+    doc_nb = json.loads((tmp_path / "nonbinding" / f"{cfg_nb.name}_results.json").read_text())
+    assert doc_nb["sensitivity"]["horizon_limited"] is False
+    assert "HORIZON TERBATAS" not in {w["tag"] for w in doc_nb["warnings"]}
+
+    # (b) No lom_limit_periods cap -> full life matches plan NPV
+    cfg_full = copy.deepcopy(cfg)
+    cfg_full.schedule.lom_limit_periods = None
+    cfg_full.output.directory = str(tmp_path / "full")
+    res_full = run_pipeline(cfg_full, verbose=False)
+    base_full = res_full.sensitivity[np.isclose(res_full.sensitivity["price_factor"], 1.0)].iloc[0]
+    assert base_full.periods == len(res_full.schedule) > 1
+    assert base_full.npv == pytest.approx(res_full.schedule.discounted_cash_flow.sum())
+    assert int(base_full["unscheduled_in_pit_blocks"]) == 0
+
+    # (c) Two-product model with per_product=True and lom_limit_periods=1
+    cfg_2p = copy.deepcopy(cfg)
+    src = pd.read_csv(cfg.block_model.path)
+    src["GRADE2"] = src[cfg.economics.products[0].grade_col] * 0.5
+    bm2 = tmp_path / "two_prod.csv"
+    src.to_csv(bm2, index=False)
+    cfg_2p.block_model.path = str(bm2)
+    p0 = cfg_2p.economics.products[0]
+    cfg_2p.economics.products = [
+        p0,
+        ProductConfig(
+            name="BYPROD", grade_col="GRADE2", price=p0.price * 0.2,
+            price_unit=p0.price_unit, plant_recovery=p0.plant_recovery,
+        ),
+    ]
+    cfg_2p.sensitivity.per_product = True
+    cfg_2p.schedule.lom_limit_periods = 1
+    cfg_2p.output.directory = str(tmp_path / "two_prod")
+    res_2p = run_pipeline(cfg_2p, verbose=False)
+    base_2p = res_2p.sensitivity[np.isclose(res_2p.sensitivity["price_factor"], 1.0)].iloc[0]
+    assert base_2p.periods == len(res_2p.schedule) == 1
+    assert base_2p.npv == pytest.approx(res_2p.schedule.discounted_cash_flow.sum())
+    for prod in ("SN", "BYPROD"):
+        part = res_2p.sensitivity_by_product[res_2p.sensitivity_by_product["product"] == prod]
+        p_base = part[np.isclose(part["price_factor"], 1.0)].iloc[0]
+        assert p_base.periods == len(res_2p.schedule) == 1
+        assert p_base.npv == pytest.approx(res_2p.schedule.discounted_cash_flow.sum())
+        assert p_base["scheduled_value"] == pytest.approx(res_2p.schedule.cash_flow.sum())
+
+    # (d) Quarterly periods (period_years=0.25) with lom_limit_periods=1
+    cfg_q = copy.deepcopy(cfg)
+    cfg_q.schedule.period_years = 0.25
+    cfg_q.schedule.lom_limit_periods = 1
+    cfg_q.output.directory = str(tmp_path / "quarter")
+    res_q = run_pipeline(cfg_q, verbose=False)
+    base_q = res_q.sensitivity[np.isclose(res_q.sensitivity["price_factor"], 1.0)].iloc[0]
+    assert base_q.periods == len(res_q.schedule) == 1
+    assert base_q.npv == pytest.approx(res_q.schedule.discounted_cash_flow.sum())

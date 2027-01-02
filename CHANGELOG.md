@@ -6,6 +6,34 @@ Notable changes to PitOpt. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-02
+
+Recalculate saved projects that use mixed-grade reblocking, volumetric units,
+rectangular blocks or density-based cutoffs. Their results can change.
+
+### Added
+- Import a GeoSuite audit CSV from Workspace or Quick Pit, with the same checks as MCP.
+- Open a GeoSuite Desktop handoff directly, whether PitOpt is running or closed.
+- Reuse a local project profile for prices, costs and slopes after you confirm it.
+
+### Changed
+- Units, currency and period length follow the project on screen and in CSV, Excel, PDF and MCP results.
+- The schedule shows actual capacity, target mine life and the NPV of the selected plan.
+- Schedule and sensitivity use the same horizon, with a warning when blocks remain unscheduled.
+- Reports explain the difference between the shell, the stepped raster and the design with a ramp.
+
+### Fixed
+- Reblocking conserves contained product for blocks with mixed grades.
+- Cutoff grades use the correct density and costs.
+- Plant feed volume is kept separate from mined volume.
+- Slope checks and schedules handle rectangular cells.
+- The pit optimum is preserved when block values are rounded.
+- Minimal exports use the same block and pushback assignment as full exports.
+- A failed run no longer replaces the last completed result.
+- MCP tools return the reason for an error, warnings, the selected shell, NPV and the version.
+
+## [1.2.0] - 2026-12-18
+
 ### Added
 - `GET /api/blocks3d`: block indices plus one attribute, for the block-model layer.
 - MCP tool `create_project_from_geosuite_csv`: a GeoSuite Resource CSV becomes a loaded project without editing YAML. Missing prices, costs, recoveries, slope, capacity, discount rate or density are returned as questions, never filled in.
@@ -18,8 +46,7 @@ Notable changes to PitOpt. The format follows
 - Runs with kg/m3 or g/m3 grades report rock, ore, waste and strip ratio in m3 in the console report, review plot and MCP answers.
 - Section and plan figures draw blocks at their real size instead of as small dots.
 
-## [1.2.0] - 2026-12-18
-
+### Desktop
 - Return PNG charts and explicitly confirmed PDF reports through desktop MCP.
 - Preserve the selected shell highlight and bar colours in exported charts.
 - Use the Field Teal icon and require notarization before publishing macOS binaries.

@@ -205,6 +205,23 @@ subscribe(render);
 window.addEventListener("hashchange", route);
 document.documentElement.dataset.theme = S.theme === "dark" ? "dark" : "";
 window.__pitopt = { S, A, i18n: { seen, missing } };
+let handoffBusy = false;
+async function checkGeoSuiteHandoff() {
+  if (S.demoMode || handoffBusy || upload.isGeoSuiteBusy?.()) return;
+  handoffBusy = true;
+  try {
+    const res = await api("/api/geosuite/handoff/claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    if (res?.claimed && res.is_geosuite_audit && res.preview) {
+      await upload.openGeoSuiteStaged(res);
+    }
+  } catch { /* no queued handoff or offline */ }
+  finally { handoffBusy = false; }
+}
+
 // Load demo mode before the first render so a new hosted-demo visitor sees English immediately.
 loadDictionary().then(async () => {
   const meta = await api("/api/meta").catch(() => ({}));
@@ -218,6 +235,13 @@ loadDictionary().then(async () => {
   const job = await api("/api/current-job").catch(() => null);
   if (job?.status === "running") { S.job = { ...job, sourceScenario: S.project === job.project ? S.scenario : job.scenario, selectionVersion: S.selectionVersion }; pollJob(); }
   route();
+  if (!S.demoMode) {
+    await checkGeoSuiteHandoff();
+    window.addEventListener("focus", checkGeoSuiteHandoff);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkGeoSuiteHandoff();
+    });
+  }
   window.PitOptChat?.boot?.();
   window.__pitoptAppReady = true;
 }).catch((e) => { $app.innerHTML = `<div class="loading">${esc(t("Gagal memuat proyek"))}: ${esc(e.message)}</div>`; });

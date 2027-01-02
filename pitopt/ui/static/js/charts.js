@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Orebit (Ghozian Islam Karami)
 // SVG / canvas charts. Colours come from CSS variables so light and dark
 // themes both work; nothing here knows about the DOM beyond returning strings.
-import { fmt, niceMax, stageColor, esc, mUSD } from "./util.js";
+import { fmt, niceMax, stageColor, esc, mUSD, mt, reportUnits, unitLabels, matAmt } from "./util.js";
 
 const C = {
   ore: "var(--accent)", waste: "var(--grey)", avg: "var(--text)", best: "var(--good)", worst: "var(--bad)",
@@ -13,13 +13,15 @@ const rf = (v) => fmt(v, 2);
 function axisTicks(max, n = 4) { return Array.from({ length: n + 1 }, (_, i) => (max * i) / n); }
 
 /* ───────────── pit by pit (Whittle-style) ───────────── */
-export function pitByPit(rows, { w = 1100, h = 420, compact = false } = {}) {
+export function pitByPit(rows, { w = 1100, h = 420, compact = false, units = null } = {}) {
+  const u = units || reportUnits(null);
+  const L = unitLabels(u);
   const m = { l: 58, r: 62, t: compact ? 26 : 38, b: compact ? 52 : 66 };
   const pw = w - m.l - m.r, ph = h - m.t - m.b, n = rows.length;
   if (!n) return "";
   const slot = pw / n, bw = slot * 0.44;
   const xc = (i) => m.l + slot * (i + 0.5);
-  const rockMax = niceMax(Math.max(...rows.map((r) => (r.rock_t || 0) / 1e6), 0.1));
+  const rockMax = niceMax(Math.max(...rows.map((r) => (matAmt(r, "rock", u) || 0) / 1e6), 0.1));
   const npvVals = rows.flatMap((r) => [r.value, r.npv_avg, r.npv_best, r.npv_worst]).filter((v) => v != null && v > 0).map((v) => v / 1e6);
   const npvMax = niceMax(Math.max(...npvVals, 1));
   const yl = (v) => m.t + ph - (v / rockMax) * ph;
@@ -34,8 +36,8 @@ export function pitByPit(rows, { w = 1100, h = 420, compact = false } = {}) {
     s += `<text x="${m.l - 8}" y="${y + 4}" text-anchor="end" font-size="11.5" style="fill:${C.text}">${fmt(t, rockMax < 4 ? 1 : 0)}</text>`;
   }
   for (const t of axisTicks(npvMax)) s += `<text x="${w - m.r + 8}" y="${yr(t) + 4}" font-size="11.5" style="fill:${C.text}">${fmt(t, npvMax < 4 ? 1 : 0)}</text>`;
-  s += `<text x="${m.l - 6}" y="${m.t - 12}" text-anchor="end" font-size="11.5" style="fill:${C.text}">Mt rock</text>`;
-  s += `<text x="${w - m.r + 6}" y="${m.t - 12}" font-size="11.5" style="fill:${C.text}">jt USD</text>`;
+  s += `<text x="${m.l - 6}" y="${m.t - 12}" text-anchor="end" font-size="11.5" style="fill:${C.text}">${esc(L.matM)} rock</text>`;
+  s += `<text x="${w - m.r + 6}" y="${m.t - 12}" font-size="11.5" style="fill:${C.text}">${esc(L.moneyM)}</text>`;
 
   if (lead > 0) {
     const x2 = m.l + slot * lead;
@@ -56,7 +58,7 @@ export function pitByPit(rows, { w = 1100, h = 420, compact = false } = {}) {
   }
   rows.forEach((r, i) => {
     if (r.empty) return;
-    const ore = (r.ore_t || 0) / 1e6, waste = (r.waste_t || 0) / 1e6;
+    const ore = (matAmt(r, "ore", u) || 0) / 1e6, waste = (matAmt(r, "waste", u) || 0) / 1e6;
     s += `<rect x="${xc(i) - bw / 2}" y="${yl(ore)}" width="${bw}" height="${yl(0) - yl(ore)}" style="fill:${C.ore}"/>`;
     s += `<rect x="${xc(i) - bw / 2}" y="${yl(ore + waste)}" width="${bw}" height="${yl(ore) - yl(ore + waste)}" style="fill:${C.waste}"/>`;
   });
@@ -91,7 +93,7 @@ export function pitByPit(rows, { w = 1100, h = 420, compact = false } = {}) {
     const showSh = !compact && (r.final || (i % shStep === 0 && (fin < 0 || Math.abs(i - fin) * slot >= 64)));
     if (showRf) s += `<text x="${xc(i)}" y="${h - m.b + 18}" text-anchor="middle" font-size="11.5" font-weight="${r.final ? 700 : 400}" style="fill:${r.final ? "var(--text)" : C.text}">${rf(r.rf)}</text>`;
     if (showSh) s += `<text x="${xc(i)}" y="${h - m.b + 36}" text-anchor="middle" font-size="11.5" style="fill:${C.axis}">shell ${r.shell}</text>`;
-    s += `<rect class="bar-hit" data-shell="${r.shell}" data-rf="${r.rf}" x="${m.l + slot * i}" y="${m.t}" width="${slot}" height="${ph}" fill="transparent"><title>RF ${rf(r.rf)} · shell ${r.shell}${r.empty ? " · pit kosong" : ` · rock ${fmt(r.rock_t / 1e6)} Mt · NPV rata² ${mUSD(r.npv_avg)} jt`}</title></rect>`;
+    s += `<rect class="bar-hit" data-shell="${r.shell}" data-rf="${r.rf}" x="${m.l + slot * i}" y="${m.t}" width="${slot}" height="${ph}" fill="transparent"><title>RF ${rf(r.rf)} · shell ${r.shell}${r.empty ? " · pit kosong" : ` · rock ${mt(matAmt(r, "rock", u))} ${esc(L.matM)} · NPV rata² ${mUSD(r.npv_avg)} ${esc(L.moneyM)}`}</title></rect>`;
   });
   s += `<text x="${(m.l + w - m.r) / 2}" y="${h - 7}" text-anchor="middle" font-size="11.5" style="fill:${C.text}">Revenue Adjustment Factor (RAF) — pit dioptimasi ulang tiap faktor</text>`;
   return s + "</svg>";
@@ -106,8 +108,10 @@ export const pitLegend = () => `<div class="legend">
   <span class="li"><i class="ln" style="border-color:var(--pit);border-top-style:dashed"></i>Nilai tak terdiskonto</span></div>`;
 
 /* ───────────── sensitivity ───────────── */
-export function sensitivity(sens, { w = 520, h = 300, perProduct = false } = {}) {
+export function sensitivity(sens, { w = 520, h = 300, perProduct = false, units = null } = {}) {
   if (!sens || !sens.all.length) return "";
+  const u = units || reportUnits(null);
+  const L = unitLabels(u);
   const pts = sens.all.slice().sort((a, b) => a.price_factor - b.price_factor);
   const m = { l: 58, r: 22, t: 28, b: 50 };
   const pw = w - m.l - m.r, ph = h - m.t - m.b;
@@ -124,7 +128,7 @@ export function sensitivity(sens, { w = 520, h = 300, perProduct = false } = {})
     const v = bottom + step * i;
     s += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:${C.grid}"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11.5" style="fill:${C.text}">${fmt(v, Math.abs(step) < 4 ? 1 : 0)}</text>`;
   }
-  s += `<text x="${m.l}" y="${m.t - 10}" text-anchor="start" font-size="11.5" style="fill:${C.text}">NPV jt USD</text>`;
+  s += `<text x="${m.l}" y="${m.t - 10}" text-anchor="start" font-size="11.5" style="fill:${C.text}">NPV ${esc(L.moneyM)}</text>`;
   const be = sens.breakeven;
   if (bottom < 0) {
     s += `<rect x="${m.l}" y="${Y(0)}" width="${pw}" height="${Y(bottom) - Y(0)}" style="fill:var(--bad-fill)" opacity=".7"/>`;
@@ -142,7 +146,7 @@ export function sensitivity(sens, { w = 520, h = 300, perProduct = false } = {})
     const ty = Math.max(m.t + 26, Math.min(h - m.b - 22, by));
     s += `<circle cx="${bx}" cy="${by}" r="4" style="fill:var(--accent)"/>`;
     s += `<text x="${tx}" y="${ty - 14}" text-anchor="${anc}" font-size="11.5" font-weight="600" style="fill:var(--text);paint-order:stroke;stroke:var(--panel);stroke-width:3px">harga rencana</text>`;
-    s += `<text x="${tx}" y="${ty}" text-anchor="${anc}" font-size="11.5" style="fill:${C.text};paint-order:stroke;stroke:var(--panel);stroke-width:3px">${mUSD(base.npv)} jt USD</text>`;
+    s += `<text x="${tx}" y="${ty}" text-anchor="${anc}" font-size="11.5" style="fill:${C.text};paint-order:stroke;stroke:var(--panel);stroke-width:3px">${mUSD(base.npv)} ${esc(L.moneyM)}</text>`;
   }
   if (be != null && be >= x0 && be <= x1) {
     const bex = X(be), flipBe = bex + 105 > w - m.r;
@@ -188,11 +192,13 @@ export function gantt(rows, periods, { w = 620 } = {}) {
 }
 
 /* ───────────── production + cumulative NPV ───────────── */
-export function production(plan, pushbackCount, { w = 1000, h = 300, startYear = null } = {}) {
+export function production(plan, pushbackCount, { w = 1000, h = 300, startYear = null, units = null } = {}) {
   if (!plan.length) return "";
+  const u = units || reportUnits(null);
+  const L = unitLabels(u);
   const m = { l: 58, r: 64, t: 28, b: 78 };
   const pw = w - m.l - m.r, ph = h - m.t - m.b, n = plan.length, slot = pw / n, bw = slot * 0.5;
-  const tonnesMax = niceMax(Math.max(...plan.map((p) => (p.ore_tonnes + p.waste_tonnes) / 1e6), 0.1) * 1.05);
+  const tonnesMax = niceMax(Math.max(...plan.map((p) => ((matAmt(p, "ore", u) || 0) + (matAmt(p, "waste", u) || 0)) / 1e6), 0.1) * 1.05);
   const npvMax = niceMax(Math.max(...plan.map((p) => p.npv / 1e6), 1));
   const yl = (v) => m.t + ph - (v / tonnesMax) * ph, yr = (v) => m.t + ph - (v / npvMax) * ph, xc = (i) => m.l + slot * (i + 0.5);
   const pStep = Math.max(1, Math.ceil(26 / Math.max(slot, 1)));
@@ -200,9 +206,9 @@ export function production(plan, pushbackCount, { w = 1000, h = 300, startYear =
   let s = `<svg viewBox="0 0 ${w} ${h}" style="--chart-min-w:${Math.round(w * 0.9)}px" role="img" aria-label="Produksi per periode">`;
   for (const t of axisTicks(tonnesMax)) s += `<line x1="${m.l}" x2="${w - m.r}" y1="${yl(t)}" y2="${yl(t)}" style="stroke:${C.grid}"/><text x="${m.l - 8}" y="${yl(t) + 4}" text-anchor="end" font-size="11.5" style="fill:${C.text}">${fmt(t, 1)}</text>`;
   for (const t of axisTicks(npvMax)) s += `<text x="${w - m.r + 8}" y="${yr(t) + 4}" font-size="11.5" style="fill:${C.text}">${fmt(t, npvMax < 4 ? 1 : 0)}</text>`;
-  s += `<text x="${m.l - 8}" y="${m.t - 10}" text-anchor="end" font-size="11.5" style="fill:${C.text}">Mt</text><text x="${w - m.r + 8}" y="${m.t - 10}" font-size="11.5" style="fill:${C.text}">jt USD</text>`;
+  s += `<text x="${m.l - 8}" y="${m.t - 10}" text-anchor="end" font-size="11.5" style="fill:${C.text}">${esc(L.matM)}</text><text x="${w - m.r + 8}" y="${m.t - 10}" font-size="11.5" style="fill:${C.text}">${esc(L.moneyM)}</text>`;
   plan.forEach((p, i) => {
-    const ore = p.ore_tonnes / 1e6, waste = p.waste_tonnes / 1e6;
+    const ore = (matAmt(p, "ore", u) || 0) / 1e6, waste = (matAmt(p, "waste", u) || 0) / 1e6;
     s += `<rect x="${xc(i) - bw / 2}" y="${yl(ore)}" width="${bw}" height="${yl(0) - yl(ore)}" style="fill:${C.ore}"/>`;
     s += `<rect x="${xc(i) - bw / 2}" y="${yl(ore + waste)}" width="${bw}" height="${yl(ore) - yl(ore + waste)}" style="fill:${C.waste}"/>`;
     if (i === 0 || i === n - 1 || i % pStep === 0) s += `<text x="${xc(i)}" y="${h - m.b + 17}" text-anchor="middle" font-size="11.5" style="fill:${C.text}">${p.period}</text>`;
