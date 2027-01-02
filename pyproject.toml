@@ -44,6 +44,7 @@ pitopt = ["ui/static/**/*"]          # the web UI ships with the package
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # the bare `pytest` command must also find `tests.*` imports
 addopts = "-q"
 markers = [
     "browser: drives Chromium via Playwright (skips when no browser is installed)",
